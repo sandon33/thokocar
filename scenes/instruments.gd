@@ -13,6 +13,9 @@ var hit_is_ko := false
 var damage_flash := 0.0
 var damage_angle := 0.0
 var standings: Array = []
+var radar_karts: Array = []
+var radar_crates: Array = []
+var radar_mines: Array = []
 var expanded := false
 
 
@@ -126,7 +129,7 @@ func _draw() -> void:
 			var base := origin+Vector2(0,46+i*44)
 			var shape: String = GameState.SLOT_SHAPES[clampi(row.slot, 0, GameState.SLOT_SHAPES.size() - 1)]
 			draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
-			_text(base+Vector2(14,23),"#%d  %s P%d  %s" % [rank, shape, row.slot+1, row.name],16,LIGHT,320)
+			_text(base+Vector2(14,23),"#%d%s %s P%d  %s" % [rank, " ★" if rank == 1 and row.kos > 0 else "", shape, row.slot+1, row.name],16,LIGHT,320)
 			_text(base+Vector2(362,23),str(row.kos),16,LIME)
 			_text(base+Vector2(470,23),str(row.deaths),16)
 	else:
@@ -154,3 +157,30 @@ func _draw() -> void:
 			draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
 			_text(base+Vector2(14,23),"%d %s %s" % [entry.rank, shape, row.name],16,LIGHT,190)
 			_text(base+Vector2(209,23),"%d KO" % row.kos,16,LIME)
+	# Compact corner minimap above the bottom-left hull panel (Dock Six: 80 x 72 m).
+	if not expanded and not radar_karts.is_empty():
+		var map_size := Vector2(128, 115)
+		var map_pos := Vector2(30, left.y - map_size.y - 12)
+		_plate(map_pos, map_size.x, map_size.y, Color("081626d8"))
+		var map_center := map_pos + map_size * 0.5
+		var sx := (map_size.x - 16.0) / 80.0
+		var sz := (map_size.y - 16.0) / 72.0
+		# Raised central deck (16 x 16 m)
+		draw_rect(Rect2(map_center - Vector2(8.0 * sx, 8.0 * sz), Vector2(16.0 * sx, 16.0 * sz)), Color("36526d"))
+		# Ready crates
+		for c_pos: Vector3 in radar_crates:
+			var cp := map_center + Vector2(c_pos.x * sx, c_pos.z * sz)
+			draw_rect(Rect2(cp - Vector2(2, 2), Vector2(4, 4)), Color("ffd264"))
+		# Armed mines
+		for m_pos: Vector3 in radar_mines:
+			var mp := map_center + Vector2(m_pos.x * sx, m_pos.z * sz)
+			draw_circle(mp, 3.2, Color("ff3b4d"))
+		# Live karts
+		for k_info: Dictionary in radar_karts:
+			var kp := map_center + Vector2(k_info.pos.x * sx, k_info.pos.z * sz)
+			if k_info.local:
+				draw_circle(kp, 4.5, LIGHT)
+				var tip := kp + Vector2(-sin(k_info.yaw), -cos(k_info.yaw)) * 8.0
+				draw_line(kp, tip, LIME, 2.5, true)
+			else:
+				draw_circle(kp, 3.5, k_info.color)

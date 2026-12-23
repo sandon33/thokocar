@@ -849,6 +849,22 @@ func _process(delta: float) -> void:
 	instruments.damage_flash = damage_flash
 	instruments.damage_angle = damage_angle
 	instruments.expanded = Input.is_key_pressed(KEY_TAB) and not _is_confirming()
+	# Populate compact corner minimap data (read-only world positions).
+	var rk: Array = []
+	for other: Kart in players.get_children():
+		if other.hp > 0:
+			rk.append({"pos": other.position, "yaw": other.rotation.y, "color": other.paint, "local": other == kart})
+	var rc: Array = []
+	for i in crates.size():
+		if crates[i].visible:
+			rc.append(centers[i])
+	var rm: Array = []
+	for shot: Dictionary in shots.values():
+		if shot.kind == Weapon.MINE and shot.age >= 48:
+			rm.append(shot.mesh.position)
+	instruments.radar_karts = rk
+	instruments.radar_crates = rc
+	instruments.radar_mines = rm
 	instruments.queue_redraw()
 	while feed and GameState.ticks <= feed[0].expires:
 		feed.pop_front()

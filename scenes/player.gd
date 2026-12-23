@@ -43,6 +43,8 @@ var pending_ack := 0
 var diagnostics: Label
 var smoke: Array[CPUParticles3D] = []
 var jets: Array[CPUParticles3D] = []
+var brake_mat := StandardMaterial3D.new()
+var braking := false
 
 @onready var model: Node3D = $Model
 @onready var chase: SpringArm3D = $Chase
@@ -54,6 +56,17 @@ func _ready() -> void:
 	for side in [-1,1]:
 		smoke.append(_plume(Vector3(side*0.82,0.17,1.0),false))
 		jets.append(_plume(Vector3(side*0.36,0.55,1.35),true))
+	# Rear brake lights brighten when braking or reversing.
+	brake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	brake_mat.albedo_color = Color("551318")
+	for side in [-1, 1]:
+		var tail := MeshInstance3D.new()
+		var bar := BoxMesh.new()
+		bar.size = Vector3(0.32, 0.11, 0.06)
+		bar.material = brake_mat
+		tail.mesh = bar
+		tail.position = Vector3(side * 0.62, 0.56, 1.06)
+		model.add_child(tail)
 	var bubble := SphereMesh.new()
 	bubble.radius = 1.65
 	bubble.height = 3.3
@@ -211,6 +224,7 @@ func _next_command() -> Vector3:
 
 func _step(command: Vector3) -> void:
 	steer = command.x
+	braking = command.y < 0.0
 	boost = maxi(0, boost - 1)
 	var grounded := is_on_floor()
 	var drifting := grounded and command.z > 0 and speed > 10 and absf(steer) >= 0.5
@@ -378,6 +392,7 @@ func _visuals(delta: float) -> void:
 		plume.emitting = boosting and not Preferences.reduced
 	for plume in smoke:
 		plume.emitting = charge > 0 and not Preferences.low and not Preferences.reduced
+	brake_mat.albedo_color = Color("ff2e3d") if braking else Color("551318")
 	correction = correction.lerp(Vector3.ZERO, 1-exp(-delta*14))
 	model.position = basis.inverse()*correction
 	model.rotation.z = lerp_angle(model.rotation.z, steer*speed*0.004,0.2)
