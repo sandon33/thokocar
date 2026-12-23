@@ -1,75 +1,293 @@
 extends Node3D
 
 const PLAYER: PackedScene = preload("res://scenes/player.tscn")
+const Phase = GameState.Phase
+const LIME := Color("c5f34c")
+const INK := Color("102337")
 
 @onready var spawner: MultiplayerSpawner = $MultiplayerSpawner
 @onready var players: Node3D = $Players
-@onready var menu: Control = $Overlay/Menu
-@onready var address: LineEdit = $Overlay/Menu/Row/IP
-@onready var status: Label = $Overlay/Status
+@onready var overlay: CanvasLayer = $Overlay
+var screen := CenterContainer.new()
+var panel := VBoxContainer.new()
+var clock := Label.new()
+var banner := Label.new()
+var address := "127.0.0.1"
+var editing := false
+var confirming := false
+var previous := Phase.MENU
 
 
 func _ready() -> void:
 	spawner.spawn_function = _make_player
-	$Overlay/Menu/Row/Host.pressed.connect(_host)
-	$Overlay/Menu/Row/Join.pressed.connect(_join)
-	multiplayer.peer_connected.connect(_add_player)
-	multiplayer.peer_disconnected.connect(_remove_player)
-	multiplayer.connected_to_server.connect(_connected)
-	multiplayer.connection_failed.connect(_reset.bind("Connection failed. Check the IP and try again."))
-	multiplayer.server_disconnected.connect(_reset.bind("Host disconnected."))
+	GameState.changed.connect(_refresh)
+	GameState.prepare.connect(_prepare)
+	GameState.departed.connect(_remove_player)
+	GameState.input_received.connect(_drive)
+	overlay.add_child(screen)
+	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var backdrop := ColorRect.new()
+	backdrop.color = Color("091727")
+	overlay.add_child(backdrop)
+	overlay.move_child(backdrop, 0)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen.visibility_changed.connect(func() -> void: backdrop.visible = screen.visible)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _style(INK, 22))
+	screen.add_child(card)
+	card.add_child(panel)
+	panel.custom_minimum_size.x = 440
+	panel.add_theme_constant_override("separation", 10)
+	for label: Label in [clock, banner]:
+		overlay.add_child(label)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", 30 if label == clock else 64)
+		label.add_theme_constant_override("outline_size", 7)
+		label.add_theme_color_override("font_outline_color", INK)
+	clock.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	clock.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	clock.position.y = 20
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_refresh()
 
 
-func _host() -> void:
-	var result := Net.host_game()
-	if result != OK:
-		status.text = "Could not host: " + error_string(result)
-		return
-	menu.hide()
-	status.text = "Hosting on UDP %d   •   Arrow keys to move" % Net.PORT
-	_add_player(multiplayer.get_unique_id())
+func _style(color: Color, padding: int = 8) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(padding)
+	return style
+
+
+func _label(value: String, size: int = 16, color: Color = Color.WHITE) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	panel.add_child(label)
+	return label
+
+
+func _row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	return row
+
+
+func _button(parent: Control, caption: String, action: Callable, primary: bool = false) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 44
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var base := LIME if primary else Color("25455f")
+	button.add_theme_stylebox_override("normal", _style(base))
+	button.add_theme_stylebox_override("hover", _style(base.lightened(0.2)))
+	button.add_theme_stylebox_override("pressed", _style(base.darkened(0.15)))
+	for key in ["font_color", "font_hover_color", "font_pressed_color"]:
+		button.add_theme_color_override(key, INK if primary else Color.WHITE)
+	parent.add_child(button)
+	button.pressed.connect(action)
+	return button
+
+
+func _profile() -> void:
+	var field := LineEdit.new()
+	field.text = GameState.driver_name
+	field.placeholder_text = "Driver name"
+	field.max_length = 16
+	field.custom_minimum_size.y = 44
+	field.text_changed.connect(func(value: String) -> void: GameState.driver_name = value)
+	panel.add_child(field)
+	var colors := _row()
+	var names := ["Coral", "Blue", "Gold", "Mint"]
+	for i in 4:
+		var button := _button(colors, names[i], _paint.bind(i, colors))
+		button.add_theme_color_override("font_color", GameState.PAINT[i])
+	_paint(GameState.paint, colors)
+
+
+func _paint(index: int, colors: HBoxContainer) -> void:
+	GameState.paint = index
+	for button: Button in colors.get_children():
+		button.text = button.text.trim_prefix("✓ ")
+		if button.get_index() == index:
+			button.text = "✓ " + button.text
+
+
+func _menu() -> void:
+	_profile()
+	_button(panel, "Host room", GameState.connect_room.bind(true, ""), true)
+	var row := _row()
+	var ip := LineEdit.new()
+	ip.text = address
+	ip.placeholder_text = "Host IP"
+	ip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ip.size_flags_stretch_ratio = 2
+	ip.text_changed.connect(func(value: String) -> void: address = value)
+	ip.text_submitted.connect(func(value: String) -> void: GameState.connect_room(false, value))
+	row.add_child(ip)
+	_button(row, "Join room", _join)
 
 
 func _join() -> void:
-	var result := Net.join_game(address.text)
-	if result != OK:
-		status.text = "Could not join: " + error_string(result)
+	GameState.connect_room(false, address)
+
+
+func _room() -> void:
+	var final := GameState.phase == Phase.RESULTS
+	var table := GameState.results if final else GameState.roster
+	_label("Round %d   /   Results" % GameState.round_id if final else "Ready room   /   %d of 4" % table.size(), 22)
+	for slot in 4:
+		var line := _label("%02d     Open slot" % (slot + 1), 17, Color("83a0b7"))
+		for id: int in table:
+			var row: Dictionary = table[id]
+			if row.slot != slot:
+				continue
+			var detail := "Host" if id == 1 else ("Ready" if row.ready else "Waiting")
+			if final:
+				detail = "%d KO  ·  %d deaths" % [row.kos, row.deaths]
+				if row.left or GameState.roster[id].left:
+					detail += "  ·  Left"
+				elif id != 1 and GameState.roster[id].ready:
+					detail += "  ·  Voted"
+			line.text = "%02d     %s%s     /     %s" % [slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
+			line.modulate = GameState.PAINT[row.paint]
+			line.add_theme_color_override("font_color", Color.WHITE)
+	var actions := _row()
+	if multiplayer.is_server():
+		var wait := GameState.waiting()
+		_button(actions, "Rematch" if final else "Start match", GameState.start, true).disabled = not wait.is_empty()
+		if wait:
+			_label(wait, 15, Color("8ad7fa"))
+		if final:
+			_button(actions, "Back to lobby", GameState.lobby)
+	else:
+		var ready: bool = GameState.roster[multiplayer.get_unique_id()].ready
+		_button(actions, "Withdraw" if ready else ("Vote rematch" if final else "Ready"), GameState.vote.rpc_id.bind(1, GameState.round_id, GameState.phase, not ready), true)
+	if not final:
+		_button(actions, "Edit profile", _edit)
+	_button(actions, "Leave", _leave)
+
+
+func _edit() -> void:
+	editing = true
+	_refresh()
+
+
+func _save() -> void:
+	editing = false
+	GameState.edit_profile()
+	_refresh()
+
+
+func _leave() -> void:
+	if multiplayer.is_server():
+		confirming = true
+		_refresh()
+	else:
+		Net.close()
+
+
+func _resume() -> void:
+	confirming = false
+	_refresh()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and GameState.phase in [Phase.COUNTDOWN, Phase.ACTIVE, Phase.LOADING]:
+		if confirming:
+			_resume()
+		else:
+			confirming = true
+			_refresh()
+
+
+func _refresh() -> void:
+	var phase := GameState.phase
+	if previous != phase:
+		editing = false
+		confirming = false
+		if phase == Phase.COUNTDOWN and multiplayer.is_server():
+			for id: int in GameState.roster:
+				var row: Dictionary = GameState.roster[id]
+				spawner.spawn(Vector3i(id, row.slot, row.paint))
+		if phase in [Phase.MENU, Phase.RESULTS, Phase.LOBBY]:
+			for player in players.get_children():
+				if phase == Phase.MENU or multiplayer.is_server():
+					player.queue_free()
+	previous = phase
+	for child in panel.get_children():
+		panel.remove_child(child)
+		child.queue_free()
+	screen.visible = confirming or phase not in [Phase.ACTIVE, Phase.COUNTDOWN]
+	clock.visible = not screen.visible
+	banner.visible = clock.visible
+	if not screen.visible:
 		return
-	menu.hide()
-	status.text = "Connecting…"
-
-
-func _connected() -> void:
-	status.text = "Connected   •   Arrow keys to move"
-
-
-func _reset(message: String) -> void:
-	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	for player in players.get_children():
-		player.queue_free()
-	status.text = message
-	menu.show()
-
-
-func _add_player(id: int) -> void:
-	if not multiplayer.is_server():
+	_label("Thokocar", 36, LIME)
+	if confirming:
+		_label("Close the room for everyone?" if multiplayer.is_server() else "Leave this match?")
+		_button(panel, "Stay", _resume, true)
+		_button(panel, "Leave", Net.close)
 		return
-	for slot in range(Net.MAX_PLAYERS):
-		if not players.has_node(str(slot)):
-			spawner.spawn(Vector2i(id, slot))
-			return
+	match phase:
+		Phase.MENU:
+			_label("PRIVATE ROOM     /     2–4 DRIVERS", 15, Color("8ad7fa"))
+			_menu()
+		Phase.CONNECTING:
+			_label("Connecting to " + address)
+			_button(panel, "Cancel", Net.close)
+		Phase.LOBBY, Phase.RESULTS:
+			if editing:
+				_profile()
+				_button(panel, "Save profile", _save, true)
+			else:
+				_room()
+		Phase.LOADING:
+			_label("Waiting for the arena…")
+			_button(panel, "Leave", _leave)
+	if GameState.message:
+		_label(GameState.message, 15, Color("ffb88e"))
 
 
-func _make_player(data: Vector2i) -> Node:
+func _process(_delta: float) -> void:
+	if not clock.visible:
+		return
+	var seconds := ceili(GameState.ticks / 60.0)
+	var countdown := GameState.phase == Phase.COUNTDOWN
+	clock.text = "03:00" if countdown else "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
+	banner.text = str(maxi(1, seconds)) if countdown else ("GO!" if GameState.ticks > 10740 else "")
+
+
+func _prepare(number: int, arena: String) -> void:
+	# Phase 1 uses the floor already loaded in Main.
+	await get_tree().physics_frame
+	if arena == GameState.ARENA and $Floor.is_inside_tree() and GameState.phase == Phase.LOADING:
+		GameState.arena_ready(number)
+
+
+func _make_player(data: Vector3i) -> Node:
 	var player := PLAYER.instantiate() as CharacterBody3D
 	player.name = str(data.y)
 	player.position = Vector3((data.y - 1.5) * 2.0, 1.05, 0)
-	player.set_multiplayer_authority(data.x)
+	player.set("driver_id", data.x)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = GameState.PAINT[data.z]
+	player.get_node("CapsuleMesh").material_override = material
 	return player
 
 
 func _remove_player(id: int) -> void:
-	if multiplayer.is_server():
-		for player in players.get_children():
-			if player.get_multiplayer_authority() == id:
-				player.queue_free()
+	for player in players.get_children():
+		if player.get("driver_id") == id:
+			player.queue_free()
+
+
+func _drive(slot: int, direction: Vector2) -> void:
+	var player := players.get_node_or_null(str(slot))
+	if player:
+		player.set("direction", direction)
+		player.set("last_input", Time.get_ticks_msec())
