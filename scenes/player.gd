@@ -35,6 +35,8 @@ var playhead := 0.0
 var correction := Vector3.ZERO
 var correction_m := 0.0
 var snap_count := 0
+var shake := 0.0
+var drift_ready_played := false
 var round_number: int
 var pending_state := PackedVector3Array()
 var pending_ack := 0
@@ -124,8 +126,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		diagnostics.visible = not diagnostics.visible
 
 
+func _is_confirming() -> bool:
+	var parent := get_parent()
+	var root := parent.get_parent() if parent else null
+	return root != null and bool(root.get("confirming"))
+
+
+func add_shake(amount: float) -> void:
+	if local and not Preferences.reduced:
+		shake = minf(1.0, shake + amount)
+
+
 func _input_sample() -> Vector3:
-	if get_parent().get_parent().confirming:
+	if _is_confirming():
 		return Vector3.ZERO
 	var left := Input.is_action_pressed("ui_left") or Input.is_physical_key_pressed(KEY_A)
 	var right := Input.is_action_pressed("ui_right") or Input.is_physical_key_pressed(KEY_D)
@@ -203,10 +216,14 @@ func _step(command: Vector3) -> void:
 	var drifting := grounded and command.z > 0 and speed > 10 and absf(steer) >= 0.5
 	if drifting:
 		charge = mini(45, charge + 1)
+		if local and charge == 45 and not drift_ready_played:
+			drift_ready_played = true
+			GameAudio.cue("drift_ready", -11.0)
 	else:
 		if charge == 45 and grounded and command.z == 0:
 			boost = maxi(boost, 39)
 		charge = 0
+		drift_ready_played = false
 	var touching := false
 	for center: Vector3 in Yard.PADS:
 		var offset := (position - center).abs()
@@ -259,6 +276,8 @@ func _reset_life(generation: int, point: Vector3, yaw: float) -> void:
 	last_command = Vector3.ZERO
 	correction = Vector3.ZERO
 	correction_m = 0
+	shake = 0.0
+	drift_ready_played = false
 	model.transform = Transform3D.IDENTITY
 	chase.rotation.y = yaw
 	chase.global_position = point + Vector3.UP * 1.5
@@ -373,4 +392,12 @@ func _visuals(delta: float) -> void:
 			diagnostics.text = "%d FPS   /   correction %.2f m   /   snaps %d   /   pending %d" % [Engine.get_frames_per_second(), correction_m, snap_count, history.size()]
 		chase.global_position = model.global_position + Vector3.UP * 1.5
 		chase.rotation.y = lerp_angle(chase.rotation.y,rotation.y,1-exp(-delta*12))
+		shake = maxf(0.0, shake - delta * 2.8)
+		if shake > 0.0 and not Preferences.reduced:
+			var jitter := shake * shake * 0.22
+			camera.h_offset = sin(Time.get_ticks_msec() * 0.07) * jitter
+			camera.v_offset = cos(Time.get_ticks_msec() * 0.09) * jitter
+		else:
+			camera.h_offset = 0.0
+			camera.v_offset = 0.0
 		camera.fov = lerpf(camera.fov,76 if boosting and not Preferences.reduced else 68,0.12)

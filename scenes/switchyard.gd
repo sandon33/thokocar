@@ -168,12 +168,25 @@ func _ready() -> void:
 		body.position = divider + Vector3.UP * 1.1
 		body.add_child(collision)
 		add_child(body)
+	# Hidden upper ceiling barrier prevents rare blast launches from escaping above the walls.
+	var ceiling := StaticBody3D.new()
+	var ceil_shape := CollisionShape3D.new()
+	var ceil_box := BoxShape3D.new()
+	ceil_box.size = Vector3(HALF_X * 2.0 + 4.0, 1.0, HALF_Z * 2.0 + 4.0)
+	ceil_shape.shape = ceil_box
+	ceiling.position = Vector3(0, 12.5, 0)
+	ceiling.add_child(ceil_shape)
+	add_child(ceiling)
 	# Four tangential boost strips in the east/west outer lanes (aligned along Z).
+	var boost_mat := StandardMaterial3D.new()
+	boost_mat.albedo_color = ICE
+	boost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for pad: Vector3 in PADS:
 		_box(pad + Vector3.UP * 0.02, Vector3(4, 0.03, 6), INK)
 		for z in [-2, 0, 2]:
 			for side in [-1, 1]:
-				_box(pad + Vector3(side * 0.8, 0.05, z), Vector3(1.95, 0.04, 0.6), ICE, false, side * 0.55)
+				var chevron := _box(pad + Vector3(side * 0.8, 0.05, z), Vector3(1.95, 0.04, 0.6), ICE, false, side * 0.55)
+				chevron.material_override = boost_mat
 	# Markers for crates and starts.
 	for point: Vector3 in CRATE_POINTS:
 		_marker(point, "Crates")

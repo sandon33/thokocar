@@ -45,7 +45,8 @@ func _ready() -> void:
 		"boost":_synth(0.48,140,720,0.28), "rocket":_synth(0.36,340,65,0.45),
 		"bolt":_synth(0.14,1380,185), "mine":_synth(0.17,230,95,0.23),
 		"cannon":_synth(0.32,156,39,0.33), "boom":_synth(0.63,110,28,0.64),
-		"hit":_synth(0.15,185,68,0.55), "bounce":_synth(0.18,390,640,0.23)}
+		"hit":_synth(0.15,185,68,0.55), "bounce":_synth(0.18,390,640,0.23),
+		"hit_tick":_synth(0.06,1600,1180), "drift_ready":_synth(0.16,740,1240)}
 	GameState.changed.connect(_phase)
 	get_tree().auto_accept_quit = false
 

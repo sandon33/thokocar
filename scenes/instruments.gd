@@ -8,6 +8,10 @@ const ALERT := Color("ff775a")
 var kart: CharacterBody3D
 var weapon := ""
 var ko_text := ""
+var hit_marker := 0.0
+var hit_is_ko := false
+var damage_flash := 0.0
+var damage_angle := 0.0
 var standings: Array = []
 var expanded := false
 
@@ -36,6 +40,30 @@ func _draw() -> void:
 	_plate(right,320,83)
 	var hp: int = kart.hp
 	var health := ALERT if hp <= 40 else LIME
+	# Non-flashing low-HP edge vignette for peripheral awareness without strobe discomfort.
+	if hp > 0 and hp <= 30:
+		var edge := Color(1.0, 0.35, 0.22, 0.22)
+		var border := 16.0
+		draw_rect(Rect2(0, 0, size.x, border), edge)
+		draw_rect(Rect2(0, size.y - border, size.x, border), edge)
+		draw_rect(Rect2(0, 0, border, size.y), edge)
+		draw_rect(Rect2(size.x - border, 0, border, size.y), edge)
+	# Center-screen hit-marker diamond on confirmed hit/KO.
+	var center_pt := size * 0.5
+	if hit_marker > 0.0:
+		var a := clampf(hit_marker / 0.2, 0.0, 1.0)
+		var hm_color := ALERT if hit_is_ko else LIME
+		hm_color.a = a
+		var r := 18.0 if hit_is_ko else 12.0
+		var gap := 6.0
+		for d in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+			draw_line(center_pt + d * gap, center_pt + d * r, hm_color, 3.0, true)
+	# Directional incoming-damage arc pointing toward the attacker.
+	if damage_flash > 0.0 and hp > 0:
+		var da := clampf(damage_flash / 0.38, 0.0, 1.0)
+		var arc_color := Color(1.0, 0.42, 0.25, da * 0.85)
+		var base_ang := damage_angle - PI * 0.5
+		draw_arc(center_pt, 78.0, base_ang - 0.55, base_ang + 0.55, 18, arc_color, 6.0, true)
 	_text(left+Vector2(18,31),"HULL   %03d" % hp,18,health)
 	_text(left+Vector2(151,31),"%03d KM/H" % roundi(absf(kart.speed)*3.6),18)
 	for i in 10:

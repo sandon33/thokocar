@@ -92,5 +92,5 @@ func _draw() -> void:
 	draw_string(logo,at,"THOKO",HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,Color("fff9e9"))
 	at.x += logo.get_string_size("THOKO",HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x
 	draw_string(logo,at,"CAR",HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,LIME)
-	draw_string(ThemeDB.fallback_font,Vector2(cx-span/2,h*0.28),"S W I T C H Y A R D     /     K A R T   B A T T L E",HORIZONTAL_ALIGNMENT_CENTER,span,14,Color("aeeef4"))
+	draw_string(ThemeDB.fallback_font,Vector2(cx-span/2,h*0.28),"D O C K   S I X     /     K A R T   B A T T L E",HORIZONTAL_ALIGNMENT_CENTER,span,14,Color("aeeef4"))
 	draw_string(logo,Vector2(cx-span/2,h*0.925),"2–6 DRIVERS     /     3 MINUTES     /     5 WEAPONS",HORIZONTAL_ALIGNMENT_CENTER,span,16,Color("d4edf6"))

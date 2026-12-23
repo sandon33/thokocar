@@ -27,6 +27,10 @@ var round_id := -1
 var feed: Array[Dictionary] = []
 var effects: Array[Node3D] = []
 var last_ko_text := ""
+var hit_marker := 0.0
+var hit_is_ko := false
+var damage_flash := 0.0
+var damage_angle := 0.0
 var dirty := false
 var hud := CanvasLayer.new()
 var instruments := preload("res://scenes/instruments.gd").new()
@@ -103,6 +107,9 @@ func _phase() -> void:
 	requests.clear()
 	feed.clear()
 	last_ko_text = ""
+	hit_marker = 0.0
+	hit_is_ko = false
+	damage_flash = 0.0
 	serial = 0
 	accepted.clear()
 	contacts.clear()
@@ -125,8 +132,13 @@ func _kart(id: int) -> Kart:
 	return players.get_node_or_null(str(GameState.roster[id].slot)) as Kart
 
 
+func _is_confirming() -> bool:
+	var root := get_parent()
+	return root != null and bool(root.get("confirming"))
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.phase != Phase.ACTIVE or get_parent().confirming:
+	if GameState.phase != Phase.ACTIVE or _is_confirming():
 		return
 	var key: bool = event is InputEventKey and event.keycode == KEY_SPACE and not event.echo
 	var mouse: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT
@@ -172,7 +184,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	if held_token:
 		var local := _kart(multiplayer.get_unique_id())
-		if not local or local.ammo != held_token or get_parent().confirming or not (Input.is_key_pressed(KEY_SPACE) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
+		if not local or local.ammo != held_token or _is_confirming() or not (Input.is_key_pressed(KEY_SPACE) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 			held_token = 0
 		elif GameState.ticks <= repeat_at:
 			fire()
@@ -525,8 +537,60 @@ func _advance() -> void:
 				killer = attacker
 		kart.hp = maxi(0,kart.hp-total)
 		dirty = true
-		if kart.hp == 0:
+		var killed := kart.hp == 0
+		if killer != -1 and killer != id:
+			_send_hit_confirm(killer, killed)
+		if killer != -1 and killer != id:
+			var attacker_kart := _kart(killer)
+			var source_pos := attacker_kart.position if attacker_kart else kart.position
+			_send_damage_cue(id, source_pos)
+		if killed:
 			_kill(kart,killer)
+
+
+func _send_hit_confirm(attacker_id: int, killed: bool) -> void:
+	if attacker_id == multiplayer.get_unique_id():
+		_apply_hit_confirm(round_id, killed)
+	elif multiplayer.get_peers().has(attacker_id):
+		_hit_confirm.rpc_id(attacker_id, round_id, killed)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _hit_confirm(number: int, killed: bool) -> void:
+	if number == round_id:
+		_apply_hit_confirm(number, killed)
+
+
+func _apply_hit_confirm(number: int, killed: bool) -> void:
+	if number != round_id:
+		return
+	hit_marker = 0.28 if killed else 0.16
+	hit_is_ko = killed
+	GameAudio.cue("hit_tick", -7.0 if killed else -12.0)
+
+
+func _send_damage_cue(victim_id: int, source_pos: Vector3) -> void:
+	if victim_id == multiplayer.get_unique_id():
+		_apply_damage_cue(round_id, source_pos)
+	elif multiplayer.get_peers().has(victim_id):
+		_damage_cue.rpc_id(victim_id, round_id, source_pos)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _damage_cue(number: int, source_pos: Vector3) -> void:
+	if number == round_id:
+		_apply_damage_cue(number, source_pos)
+
+
+func _apply_damage_cue(number: int, source_pos: Vector3) -> void:
+	if number != round_id:
+		return
+	var local_kart := _kart(multiplayer.get_unique_id())
+	if local_kart:
+		var local_dir := local_kart.basis.inverse() * (source_pos - local_kart.position)
+		damage_angle = atan2(local_dir.x, -local_dir.z)
+		local_kart.add_shake(0.55)
+	damage_flash = 0.38
 
 
 func _rams(hits: Dictionary) -> void:
@@ -719,10 +783,16 @@ func _process(delta: float) -> void:
 	GameAudio.drive(kart.speed,kart.boost > 0 or _turbo(kart),kart.ammo,kart.hp)
 	if _turbo(kart):
 		weapon = "RAM   %.1f s" % ((GameState.ticks-kart.turbo_until)/60.0)
+	hit_marker = maxf(0.0, hit_marker - delta)
+	damage_flash = maxf(0.0, damage_flash - delta)
 	instruments.kart = kart
 	instruments.weapon = weapon
 	instruments.ko_text = last_ko_text if kart.hp <= 0 else ""
-	instruments.expanded = Input.is_key_pressed(KEY_TAB) and not get_parent().confirming
+	instruments.hit_marker = hit_marker
+	instruments.hit_is_ko = hit_is_ko
+	instruments.damage_flash = damage_flash
+	instruments.damage_angle = damage_angle
+	instruments.expanded = Input.is_key_pressed(KEY_TAB) and not _is_confirming()
 	instruments.queue_redraw()
 	while feed and GameState.ticks <= feed[0].expires:
 		feed.pop_front()
