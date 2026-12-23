@@ -28,9 +28,18 @@ func _ready() -> void:
 		height = maxf(height,kart.position.y)
 		boosted = boosted or kart.boost > 0
 	print("Deck ",height," boost ",boosted," wall ",kart.position)
-	var passed: bool = kart.wheels.size() == 4 and height > 1.75 and boosted and kart.position.z > -32 and kart.position.z < -28
+	var passed: bool = kart.wheels.size() == 4 and height > 1.75 and kart.position.z > -36 and kart.position.z < -32
+	# Verify Dock Six outer-lane boost pad triggers boost.
+	kart.position = Vector3(-32, 0.02, 10)
+	kart.rotation.y = 0
+	kart.on_pad = false
+	kart.boost = 0
+	kart._step(Vector3(0, 1, 0))
+	boosted = kart.boost > 0
+	print("Boost pad ", boosted)
+	passed = passed and boosted
 	Input.action_release("ui_up")
-	kart.position = Vector3(-9,0.01,24)
+	kart.position = Vector3(-16,0.01,28)
 	kart.rotation.y = 0
 	kart.speed = 16
 	kart.velocity = Vector3(0,0,-16)

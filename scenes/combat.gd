@@ -176,11 +176,19 @@ func _physics_process(_delta: float) -> void:
 			fire()
 			repeat_at = GameState.ticks - 9
 	if multiplayer.is_server():
+		# Reserve simultaneous respawns in slot order so two karts never share a pad.
+		var due: Array[Kart] = []
 		for kart: Kart in players.get_children():
 			if kart.hp <= 0 and GameState.ticks <= kart.revive_at:
-				_revive(kart)
+				due.append(kart)
 			elif kart.hp > 0 and kart.position.y < -5:
 				_kill(kart, kart.driver_id)
+		due.sort_custom(func(a: Kart, b: Kart) -> bool: return int(str(a.name)) < int(str(b.name)))
+		var reserved: Array[int] = []
+		for kart in due:
+			var pad := _revive(kart, reserved)
+			if pad >= 0:
+				reserved.append(pad)
 		_collect()
 		for id: int in requests:
 			var kart := _kart(id)
@@ -613,30 +621,57 @@ func _notice(number: int, text: String) -> void:
 			feed.pop_front()
 
 
-func _revive(kart: Kart) -> void:
-	var best := 3.0
-	var spawn := Vector3.ZERO
-	for point: Vector3 in Yard.SPAWNS:
-		var distance := INF
-		for other: Kart in players.get_children():
-			if other.hp > 0:
-				distance = minf(distance,point.distance_to(other.position))
+func _revive(kart: Kart, reserved: Array[int] = []) -> int:
+	var best_idx := -1
+	var best_hidden := false
+	var best_dist := -1.0
+	for i in Yard.SPAWNS.size():
+		if reserved.has(i):
+			continue
+		var point: Vector3 = Yard.SPAWNS[i]
 		var safe := true
 		for shot: Dictionary in shots.values():
-			if shot.kind == Weapon.MINE and shot.mesh.position.distance_to(point) < 4:
+			if shot.kind == Weapon.MINE and shot.mesh.position.distance_to(point) < 4.0:
 				safe = false
-		if safe and distance > best:
-			best = distance
-			spawn = point
-	if spawn == Vector3.ZERO:
-		return
-	kart.respawn(spawn + Vector3.UP*0.02)
+				break
+		if not safe:
+			continue
+		var distance := INF
+		var hidden := true
+		for other: Kart in players.get_children():
+			if other == kart or other.hp <= 0:
+				continue
+			var d := point.distance_to(other.position)
+			if d < 4.0:
+				safe = false
+				break
+			distance = minf(distance, d)
+			if hidden and _ray(point + Vector3.UP, other.position + Vector3.UP, 1).is_empty():
+				hidden = false
+		if not safe:
+			continue
+		# Prefer out-of-sight pads first, then maximize nearest-enemy distance, then lowest pad ID.
+		var better := best_idx < 0
+		if not better:
+			if hidden != best_hidden:
+				better = hidden
+			elif distance > best_dist:
+				better = true
+		if better:
+			best_idx = i
+			best_hidden = hidden
+			best_dist = distance
+	if best_idx < 0:
+		return -1
+	var spawn: Vector3 = Yard.SPAWNS[best_idx]
+	kart.respawn(spawn + Vector3.UP * 0.02, Yard.spawn_yaw(best_idx))
 	kart.hp = 100
 	kart.revive_at = -1
-	kart.shield_until = maxi(0, GameState.ticks-120)
+	kart.shield_until = maxi(0, GameState.ticks - 120)
 	kart.model.show()
 	kart.collision_layer = 2
 	dirty = true
+	return best_idx
 
 
 func _process(delta: float) -> void:

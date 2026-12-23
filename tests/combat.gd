@@ -26,8 +26,8 @@ func _ready() -> void:
 	main.players.add_child(b)
 	a.set_physics_process(false)
 	b.set_physics_process(false)
-	a.position = Vector3(14,0,24)
-	b.position = Vector3(16,0,24)
+	a.position = Vector3(19,0,24)
+	b.position = Vector3(21,0,24)
 	await get_tree().physics_frame
 	assert(combat.crates.size() == 9)
 	combat._collect()
@@ -46,10 +46,10 @@ func _ready() -> void:
 	combat._request(2,0,token)
 	assert(combat.requests.is_empty())
 
-	# The near corner of the stack at (13,13) lies between blast and kart.
-	b.position = Vector3(16.1,0,14.8)
+	# The freight stack at (20, 10) lies between blast and kart.
+	b.position = Vector3(23.2,0,10.0)
 	var hits := {}
-	combat._blast(Vector3(13,1,15.1),1,hits)
+	combat._blast(Vector3(16.8,1,10.0),1,hits)
 	assert(not hits.has(2))
 	b.shield_until = GameState.ticks - 120
 	combat._blast(b.position + Vector3.UP,1,hits)
@@ -61,10 +61,10 @@ func _ready() -> void:
 	assert(GameState.roster[2].deaths == 1 and GameState.roster[2].kos == 0)
 	assert(not b.model.visible and b.collision_layer == 0)
 	GameState.ticks -= 180
-	combat._revive(b)
-	assert(b.hp == 100 and b.ammo == 0 and b.life == 1 and b.collision_layer == 2)
+	var b_pad := combat._revive(b)
+	assert(b_pad >= 0 and b.hp == 100 and b.ammo == 0 and b.life == 1 and b.collision_layer == 2)
 	assert(b.shield_until == GameState.ticks - 120)
-	assert(b.position.x < 0 and b.position.z < 0)
+	assert(b.position.distance_to(a.position) > 10.0)
 	print("PASS crate contest, refill, duplicate fire, cover, shield, self-KO and far spawn")
 	if OS.get_cmdline_user_args().has("preview"):
 		if OS.get_cmdline_user_args().has("low"):
@@ -144,7 +144,7 @@ func _weapons(combat: Combat, a: Kart, b: Kart) -> void:
 	assert(bounced and combat.shots.is_empty())
 	print("PASS cannon impact, charge interval, bounce and expiry")
 
-	a.position = Vector3(30.4,0,22)
+	a.position = Vector3(38.4,0,22)
 	a.rotation.y = PI/2
 	combat._grant(a,55)
 	combat._launch(a)

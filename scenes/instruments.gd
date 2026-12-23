@@ -71,20 +71,49 @@ func _draw() -> void:
 			4:
 				draw_colored_polygon([p+Vector2(-18,-14),p+Vector2(0,-21),p+Vector2(18,-14),p+Vector2(15,5),p+Vector2(0,21),p+Vector2(-15,5)],CYAN)
 	if hp <= 0 or kart.shield.visible:
-		var msg := "SHIELD ACTIVE" if hp else "RESPAWN IN %d" % maxi(1,ceili((GameState.ticks-kart.revive_at)/60.0))
-		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-130),msg,HORIZONTAL_ALIGNMENT_CENTER,size.x,24,CYAN)
+		var msg := "SHIELD ACTIVE" if hp > 0 else "RESPAWN IN %d" % maxi(1,ceili((GameState.ticks-kart.revive_at)/60.0))
+		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-136),msg,HORIZONTAL_ALIGNMENT_CENTER,size.x,22,CYAN)
 	var origin := Vector2(30,65)
 	if expanded:
-		origin = size * 0.5 - Vector2(270,126)
-		_plate(origin,540,64+standings.size()*46)
+		var total_h := 64 + standings.size() * 44
+		origin = Vector2(size.x * 0.5 - 270, maxf(72.0, size.y * 0.5 - total_h * 0.5))
+		_plate(origin,540,total_h)
 		_text(origin+Vector2(18,32),"DRIVER                                          KO         DEATHS",18,LIME)
-	for i in standings.size():
-		var row: Dictionary = standings[i]
-		var base := origin+Vector2(0,46+i*46 if expanded else i*35)
-		if not expanded:
-			_plate(base,260,32)
-		draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[row.paint])
-		_text(base+Vector2(14,23),"%d   %s" % [row.slot+1,row.name],16,LIGHT,320 if expanded else 181)
-		_text(base+Vector2(362 if expanded else 201,23),str(row.kos) if expanded else "%d KO" % row.kos,16,LIME)
-		if expanded:
+		var rank := 1
+		for i in standings.size():
+			var row: Dictionary = standings[i]
+			if i > 0:
+				var prev: Dictionary = standings[i - 1]
+				if prev.kos != row.kos or prev.deaths != row.deaths:
+					rank = i + 1
+			var base := origin+Vector2(0,46+i*44)
+			var shape: String = GameState.SLOT_SHAPES[clampi(row.slot, 0, GameState.SLOT_SHAPES.size() - 1)]
+			draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
+			_text(base+Vector2(14,23),"#%d  %s P%d  %s" % [rank, shape, row.slot+1, row.name],16,LIGHT,320)
+			_text(base+Vector2(362,23),str(row.kos),16,LIME)
 			_text(base+Vector2(470,23),str(row.deaths),16)
+	else:
+		# Compact HUD: show top 3 plus the local driver row if outside top 3 (no duplicates).
+		var shown: Array = []
+		var local_slot: int = GameState.roster[kart.driver_id].slot if GameState.roster.has(kart.driver_id) else -1
+		var saw_local := false
+		for i in mini(3, standings.size()):
+			var row: Dictionary = standings[i]
+			shown.append({"rank": i + 1, "row": row})
+			if row.slot == local_slot:
+				saw_local = true
+		if not saw_local and local_slot >= 0:
+			for i in range(3, standings.size()):
+				var row: Dictionary = standings[i]
+				if row.slot == local_slot:
+					shown.append({"rank": i + 1, "row": row})
+					break
+		for i in shown.size():
+			var entry: Dictionary = shown[i]
+			var row: Dictionary = entry.row
+			var base := origin+Vector2(0,i*35)
+			var shape: String = GameState.SLOT_SHAPES[clampi(row.slot, 0, GameState.SLOT_SHAPES.size() - 1)]
+			_plate(base,270,32)
+			draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
+			_text(base+Vector2(14,23),"%d %s %s" % [entry.rank, shape, row.name],16,LIGHT,190)
+			_text(base+Vector2(209,23),"%d KO" % row.kos,16,LIME)

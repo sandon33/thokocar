@@ -22,7 +22,7 @@ var saw_shield := false
 var fired := 0
 var fifth: ENetMultiplayerPeer
 var probe_ticks := 0
-var deck := [0,35,60,0,35,60]
+var deck := [35,0,60,0,0,0]
 var saw_blaster := false
 var saw_mine := false
 
@@ -39,12 +39,14 @@ func _ready() -> void:
 			Net.join_port = arg.get_slice("=",1).to_int()
 		if arg == "four":
 			count = 4
+		if arg == "six":
+			count = 6
 	multiplayer.peer_connected.connect(func(id: int) -> void: print("Connected ", id))
 	GameState.changed.connect(func() -> void: print(Time.get_ticks_msec(), " phase ", GameState.phase))
 	main = preload("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	if battle and host:
-		main.get_node("Combat").roll = func() -> int: return deck.pop_front() if count == 4 and deck else 0
+		main.get_node("Combat").roll = func() -> int: return deck.pop_front() if count >= 4 and deck else 0
 	started = Time.get_ticks_msec()
 	GameState.driver_name = "Host" if host else "Guest"
 	if not host and Net.join_port == Net.PORT:
@@ -72,12 +74,15 @@ func _physics_process(_delta: float) -> void:
 		Phase.COUNTDOWN:
 			if battle:
 				if main.players.get_child_count() == count:
-					main.players.get_node("0").position = Vector3(6,0.02,24)
-					main.players.get_node("1").position = Vector3(15,0.02,24)
+					main.players.get_node("0").position = Vector3(11,0.02,24)
+					main.players.get_node("1").position = Vector3(20,0.02,24)
 					main.players.get_node("1").rotation.y = PI/2
-					if count == 4:
-						main.players.get_node("2").position = Vector3(-15,0.02,-24)
-						main.players.get_node("3").position = Vector3(-24,0.02,15)
+					if count >= 4:
+						main.players.get_node("2").position = Vector3(-20,0.02,-24)
+						main.players.get_node("3").position = Vector3(-20,0.02,24)
+					if count >= 6:
+						main.players.get_node("4").position = Vector3(30,0.02,-24)
+						main.players.get_node("5").position = Vector3(-30,0.02,24)
 				return
 			if main.players.get_child_count() == count:
 				var runner := main.players.get_node("1") as CharacterBody3D
@@ -89,7 +94,7 @@ func _physics_process(_delta: float) -> void:
 			if GameState.roster.size() != count:
 				return
 			if host and GameState.waiting().is_empty():
-				if count == 4 and probe_ticks < 120:
+				if count == Net.MAX_PLAYERS and probe_ticks < 120:
 					if fifth == null:
 						fifth = ENetMultiplayerPeer.new()
 						assert(fifth.create_client("127.0.0.1",Net.PORT) == OK)
@@ -99,7 +104,7 @@ func _physics_process(_delta: float) -> void:
 					probe_ticks += 1
 					if probe_ticks == 120:
 						fifth.close()
-						print("PASS fifth peer denied during full lobby")
+						print("PASS extra peer denied during full lobby")
 					return
 				_click("Start match")
 			elif not host and voted < 0:
@@ -145,13 +150,13 @@ func _physics_process(_delta: float) -> void:
 			if guest.position.z < -28 and (host or guest.newest > 0):
 				moved = true
 			if frame == 245 and host:
-				guest.respawn(Vector3(8,0.02,22))
+				guest.respawn(Vector3(12,0.02,22))
 				guest._enqueue(guest.driver_id, 0, 500, PackedVector3Array([Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE]))
 				assert(guest.queue.is_empty() and guest._next_command() == Vector3.ZERO)
 			if frame == 225:
 				Input.action_release("ui_up")
 			if frame == 285:
-				assert(guest.life == 1 and guest.position.distance_to(Vector3(8,0,22)) < 0.2)
+				assert(guest.life == 1 and guest.position.distance_to(Vector3(12,0,22)) < 0.2)
 		Phase.RESULTS:
 			if finished != played:
 				if battle:
@@ -159,7 +164,7 @@ func _physics_process(_delta: float) -> void:
 					var guest_id: int = scores.keys().filter(func(id: int) -> bool: return scores[id].slot == 1)[0]
 					var expected := 1 if played == 1 else 0
 					moved = saw_damage and saw_ko and saw_shield and scores[1].deaths == expected and scores[guest_id].kos == expected and main.get_node("Combat").shots.is_empty()
-					if count == 4:
+					if count >= 4:
 						moved = moved and saw_blaster and saw_mine
 					landed = moved
 					print("Battle ",played," validated ", moved, " KOs ", scores[guest_id].kos)
@@ -203,7 +208,7 @@ func _battle() -> void:
 			GameState.ticks = 870 if played == 1 else 90
 	if played == 2:
 		return
-	if count == 4:
+	if count >= 4:
 		var gunner: Node = main.players.get_node("2")
 		if gunner.weapon == 1 and gunner.charges == 5:
 			saw_blaster = true

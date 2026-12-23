@@ -8,7 +8,16 @@ signal snapshot_received(id: int, life: int, tick: int, ack: int, state: PackedV
 
 enum Phase { MENU, CONNECTING, LOBBY, LOADING, COUNTDOWN, ACTIVE, RESULTS }
 const ARENA := "switchyard"
-const PAINT := [Color("ff7265"), Color("57afff"), Color("ffd264"), Color("60edbf")]
+const PAINT := [
+	Color("ff7265"), # Coral · circle
+	Color("57afff"), # Blue · diamond
+	Color("ffd264"), # Gold · triangle
+	Color("60edbf"), # Mint · square
+	Color("b57cff"), # Violet · star
+	Color("ff7cc8"), # Pink · cross
+]
+const PAINT_NAMES := ["Coral", "Blue", "Gold", "Mint", "Violet", "Pink"]
+const SLOT_SHAPES := ["●", "◆", "▲", "■", "★", "✚"]
 var phase := Phase.MENU
 var roster: Dictionary = {}
 var results: Dictionary = {}
@@ -63,11 +72,13 @@ func register(version: int, nickname: String, color: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not multiplayer.is_server() or not Net.pending.has(id):
 		return
-	if version != Net.PROTOCOL or phase != Phase.LOBBY:
-		reject.rpc_id(id, "Different game version." if version != Net.PROTOCOL else "Round in progress.")
+	if version != Net.PROTOCOL or phase != Phase.LOBBY or roster.size() >= Net.MAX_PLAYERS:
+		var reason := "Different game version." if version != Net.PROTOCOL else ("Round in progress." if phase != Phase.LOBBY else "Room is full.")
+		reject.rpc_id(id, reason)
 		return
 	Net.pending.erase(id)
-	_register(id, nickname, color)
+	if not _register(id, nickname, color):
+		reject.rpc_id(id, "Room is full.")
 
 
 @rpc("authority", "reliable")
@@ -75,14 +86,17 @@ func reject(reason: String) -> void:
 	Net.close(reason)
 
 
-func _register(id: int, nickname: String, color: int) -> void:
-	var slot := 0
+func _register(id: int, nickname: String, color: int) -> bool:
+	var slot := -1
 	for index in range(Net.MAX_PLAYERS):
 		if roster.values().all(func(row: Dictionary) -> bool: return row.slot != index):
 			slot = index
 			break
+	if slot < 0:
+		return false
 	roster[id] = {"slot": slot, "ready": id == 1, "left": false, "kos": 0, "deaths": 0}
 	_profile(id, nickname, color)
+	return true
 
 
 func _profile(id: int, nickname: String, color: int) -> void:
@@ -93,7 +107,7 @@ func _profile(id: int, nickname: String, color: int) -> void:
 			clean = ""
 			break
 	row.name = clean if clean else "Driver %d" % (row.slot + 1)
-	row.paint = clampi(color, 0, 3)
+	row.paint = clampi(color, 0, PAINT.size() - 1)
 	row.ready = id == 1
 	_publish()
 
@@ -144,11 +158,14 @@ func snapshot(number: int, id: int, life: int, tick: int, ack: int, state: Packe
 
 func waiting() -> String:
 	var count := 0
+	var missing: Array[String] = []
 	for row: Dictionary in roster.values():
 		if not row.left:
 			count += 1
 			if not row.ready:
-				return "Waiting for %s" % row.name
+				missing.append(row.name)
+	if not missing.is_empty():
+		return "Waiting for %s" % ", ".join(missing)
 	return "Invite another driver to start." if count < 2 else ""
 
 

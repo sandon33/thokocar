@@ -10,9 +10,9 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var reached := false
-	for i in 14:
+	for i in 18:
 		var node := get_viewport().gui_get_focus_owner()
-		if node is Button and node.text == "Blue":
+		if node is Button and node.text.contains("Blue"):
 			await _key(KEY_ENTER)
 			assert(GameState.paint == 1)
 		if node is Button and node.text == "Settings":
@@ -32,7 +32,7 @@ func _ready() -> void:
 	await _check(main,"settings")
 	main.options = false
 	GameState.phase = GameState.Phase.LOBBY
-	for i in 4:
+	for i in Net.MAX_PLAYERS:
 		GameState.roster[i+1] = {"slot":i,"name":"WWWWWWWWWWWWWWWW","left":false,"paint":i,"ready":true,"kos":10,"deaths":12}
 	GameState.changed.emit()
 	await _check(main,"room")

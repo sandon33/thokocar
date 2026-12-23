@@ -3,8 +3,8 @@ extends Node
 signal closed(reason: String)
 
 const PORT: int = 7654
-const MAX_PLAYERS: int = 4
-const PROTOCOL: int = 5
+const MAX_PLAYERS: int = 6
+const PROTOCOL: int = 6
 var join_port: int = PORT
 var peer: ENetMultiplayerPeer
 var deadline: int = 0

@@ -229,9 +229,10 @@ func _step(command: Vector3) -> void:
 		charge = 0
 
 
-func respawn(point: Vector3) -> void:
+func respawn(point: Vector3, yaw: float = INF) -> void:
 	if multiplayer.is_server():
-		_reset_life(life + 1, point, atan2(point.x, point.z) + 0.48)
+		var facing := Yard.facing_yaw(point) if is_inf(yaw) else yaw
+		_reset_life(life + 1, point, facing)
 
 
 func _reset_life(generation: int, point: Vector3, yaw: float) -> void:

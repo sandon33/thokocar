@@ -112,24 +112,28 @@ func _profile() -> void:
 	panel.add_child(field)
 	_field_style(field)
 	_label("KART PAINT",14,Color("9bc2d6"))
-	var colors := _row()
-	var names := ["Coral", "Blue", "Gold", "Mint"]
-	for i in 4:
-		var button := _button(colors, names[i], _paint.bind(i, colors))
+	var colors := GridContainer.new()
+	colors.columns = 3
+	colors.add_theme_constant_override("h_separation", 8)
+	colors.add_theme_constant_override("v_separation", 8)
+	panel.add_child(colors)
+	for i in GameState.PAINT.size():
+		var label_text := "%s %s" % [GameState.SLOT_SHAPES[i], GameState.PAINT_NAMES[i]]
+		var button := _button(colors, label_text, _paint.bind(i, colors))
 		button.add_theme_color_override("font_color", GameState.PAINT[i])
 	_paint(GameState.paint, colors)
 
 
-func _paint(index: int, colors: HBoxContainer) -> void:
-	GameState.paint = index
+func _paint(index: int, colors: GridContainer) -> void:
+	GameState.paint = clampi(index, 0, GameState.PAINT.size() - 1)
 	for button: Button in colors.get_children():
 		button.text = button.text.trim_prefix("✓ ")
-		if button.get_index() == index:
+		if button.get_index() == GameState.paint:
 			button.text = "✓ " + button.text
 		var tone: Color = GameState.PAINT[button.get_index()]
-		button.add_theme_stylebox_override("normal",_style(tone if button.get_index() == index else tone.darkened(0.76)))
-		button.add_theme_color_override("font_color", INK if button.get_index() == index else tone)
-		button.add_theme_color_override("font_focus_color", INK if button.get_index() == index else tone)
+		button.add_theme_stylebox_override("normal",_style(tone if button.get_index() == GameState.paint else tone.darkened(0.76)))
+		button.add_theme_color_override("font_color", INK if button.get_index() == GameState.paint else tone)
+		button.add_theme_color_override("font_focus_color", INK if button.get_index() == GameState.paint else tone)
 
 
 func _field_style(field: LineEdit) -> void:
@@ -164,7 +168,8 @@ func _join() -> void:
 func _room() -> void:
 	var final := GameState.phase == Phase.RESULTS
 	var table := GameState.results if final else GameState.roster
-	_label("Round %d   /   Results" % GameState.round_id if final else "Ready room   /   %d of 4" % table.size(), 22)
+	var header := "Round %d   /   Results" % GameState.round_id if final else "Ready room   /   %d of %d" % [table.size(), Net.MAX_PLAYERS]
+	_label(header, 22)
 	var order: Array = table.keys()
 	order.sort_custom(func(a: int, b: int) -> bool:
 		var x: Dictionary = table[a]
@@ -177,42 +182,68 @@ func _room() -> void:
 			if x.deaths != y.deaths:
 				return x.deaths < y.deaths
 		return x.slot < y.slot)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(460, 0)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	scroll.add_child(list)
+	panel.add_child(scroll)
 	var rank := 1
-	for index in 4:
-		var slot: int = table[order[index]].slot if final and index < order.size() else index
-		if final and index >= order.size():
-			break
+	var row_count := order.size() if final else Net.MAX_PLAYERS
+	var vote_count := 0
+	var active_count := 0
+	for index in row_count:
+		var slot: int = table[order[index]].slot if final else index
 		if final and index > 0:
 			var prev: Dictionary = table[order[index-1]]
 			var next: Dictionary = table[order[index]]
 			if prev.kos != next.kos or prev.deaths != next.deaths:
 				rank = index + 1
-		var line := _label("%02d     Open slot" % (slot + 1), 17, Color("83a0b7"))
-		line.add_theme_stylebox_override("normal",_style(Color("091727"),11))
+		var shape: String = GameState.SLOT_SHAPES[clampi(slot, 0, GameState.SLOT_SHAPES.size() - 1)]
+		var line := Label.new()
+		line.text = "%s %02d   Open slot" % [shape, slot + 1]
+		line.add_theme_font_size_override("font_size", 16)
+		line.add_theme_color_override("font_color", Color("83a0b7"))
+		line.add_theme_stylebox_override("normal",_style(Color("091727"), 8))
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		line.custom_minimum_size.x = 450
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.add_child(line)
 		for id: int in table:
 			var row: Dictionary = table[id]
 			if row.slot != slot:
 				continue
 			var detail := "Host" if id == 1 else ("Ready" if row.ready else "Waiting")
 			if final:
-				detail = "%d KO  ·  %d deaths" % [row.kos, row.deaths]
-				if row.left or GameState.roster[id].left:
-					detail += "  ·  Left"
-				elif id != 1 and GameState.roster[id].ready:
-					detail += "  ·  Voted"
-			line.text = "%02d     %s%s     /     %s" % [slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
-			if final:
+				var gone: bool = row.left or (GameState.roster.has(id) and GameState.roster[id].left)
+				if not gone and id != 1:
+					active_count += 1
+					if GameState.roster.has(id) and GameState.roster[id].ready:
+						vote_count += 1
+				detail = "%d KO · %d D" % [row.kos, row.deaths]
+				if gone:
+					detail += " · Left"
+				elif id != 1 and GameState.roster.has(id) and GameState.roster[id].ready:
+					detail += " · Voted"
 				var badge := "—" if row.left else ("WIN" if rank == 1 else "#%d" % rank)
-				line.text = "%s   %s · P%d\n%s" % [badge, row.name, slot + 1, detail]
-			line.add_theme_color_override("font_color", GameState.PAINT[row.paint])
+				line.text = "%s  %s P%d  %s  ·  %s" % [badge, shape, slot + 1, row.name, detail]
+			else:
+				line.text = "%s %02d   %s%s   /   %s" % [shape, slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
+			line.add_theme_color_override("font_color", GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
+	# Keep scroll area compact while letting 6 long names scroll cleanly at high UI scale.
+	var max_h := mini(row_count * 44, int(maxf(200.0, get_viewport().get_visible_rect().size.y - 290.0)))
+	scroll.custom_minimum_size.y = max_h
+	if final and active_count > 0:
+		_label("Rematch votes: %d / %d" % [vote_count, active_count], 15, Color("8ad7fa"))
 	var actions := _row()
 	if multiplayer.is_server():
 		var wait := GameState.waiting()
 		_button(actions, "Rematch" if final else "Start match", GameState.start, true).disabled = not wait.is_empty()
 		if wait:
-			_label(wait, 15, Color("8ad7fa"))
+			_label(wait, 15, Color("8ad7fa")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if final:
 			_button(actions, "Back to lobby", GameState.lobby)
 	else:
@@ -384,12 +415,12 @@ func _prepare(number: int, arena: String) -> void:
 
 func _make_player(data: Vector3i) -> Node:
 	var player := PLAYER.instantiate() as CharacterBody3D
-	player.name = str(data.y)
-	player.position = $Switchyard.SPAWNS[data.y] + Vector3.UP * 0.02
-	# Aim past the near cover stack, into the open lane.
-	player.rotation.y = atan2(player.position.x, player.position.z) + 0.48
+	var slot := clampi(data.y, 0, $Switchyard.SPAWNS.size() - 1)
+	player.name = str(slot)
+	player.position = $Switchyard.SPAWNS[slot] + Vector3.UP * 0.02
+	player.rotation.y = $Switchyard.spawn_yaw(slot)
 	player.set("driver_id", data.x)
-	player.set("paint", GameState.PAINT[data.z])
+	player.set("paint", GameState.PAINT[clampi(data.z, 0, GameState.PAINT.size() - 1)])
 	return player
 
 

@@ -18,7 +18,7 @@ shadow_enabled = true
 
 [node name="MultiplayerSpawner" type="MultiplayerSpawner" parent="."]
 spawn_path = NodePath("../Players")
-spawn_limit = 4
+spawn_limit = 6
 
 [node name="Overlay" type="CanvasLayer" parent="."]
 

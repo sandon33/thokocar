@@ -20,6 +20,8 @@ def run(exe, profile, drivers, battle):
            "tests/rooms.tscn", "--"]
     if drivers == 4:
         cmd.append("four")
+    elif drivers == 6:
+        cmd.append("six")
     if battle:
         cmd.append("battle")
     clients, processes, pending = {}, [], []
@@ -85,7 +87,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe")
     parser.add_argument("profile", choices=PROFILES)
-    parser.add_argument("--drivers", type=int, choices=[2, 4], default=4)
+    parser.add_argument("--drivers", type=int, choices=[2, 4, 6], default=6)
     parser.add_argument("--battle", action="store_true")
     args = parser.parse_args()
     raise SystemExit(0 if run(args.exe, args.profile, args.drivers, args.battle) else 1)
