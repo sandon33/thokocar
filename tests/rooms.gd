@@ -20,6 +20,11 @@ var saw_damage := false
 var saw_ko := false
 var saw_shield := false
 var fired := 0
+var fifth: ENetMultiplayerPeer
+var probe_ticks := 0
+var deck := [0,35,60,0,35,60]
+var saw_blaster := false
+var saw_mine := false
 
 
 func _ready() -> void:
@@ -38,6 +43,8 @@ func _ready() -> void:
 	GameState.changed.connect(func() -> void: print(Time.get_ticks_msec(), " phase ", GameState.phase))
 	main = preload("res://scenes/main.tscn").instantiate()
 	add_child(main)
+	if battle and host:
+		main.get_node("Combat").roll = func() -> int: return deck.pop_front() if count == 4 and deck else 0
 	started = Time.get_ticks_msec()
 	GameState.driver_name = "Host" if host else "Guest"
 	if not host and Net.join_port == Net.PORT:
@@ -68,6 +75,9 @@ func _physics_process(_delta: float) -> void:
 					main.players.get_node("0").position = Vector3(6,0.02,24)
 					main.players.get_node("1").position = Vector3(15,0.02,24)
 					main.players.get_node("1").rotation.y = PI/2
+					if count == 4:
+						main.players.get_node("2").position = Vector3(-15,0.02,-24)
+						main.players.get_node("3").position = Vector3(-24,0.02,15)
 				return
 			if main.players.get_child_count() == count:
 				var runner := main.players.get_node("1") as CharacterBody3D
@@ -79,6 +89,18 @@ func _physics_process(_delta: float) -> void:
 			if GameState.roster.size() != count:
 				return
 			if host and GameState.waiting().is_empty():
+				if count == 4 and probe_ticks < 120:
+					if fifth == null:
+						fifth = ENetMultiplayerPeer.new()
+						assert(fifth.create_client("127.0.0.1",Net.PORT) == OK)
+					if fifth.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
+						fifth.poll()
+					assert(fifth.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED)
+					probe_ticks += 1
+					if probe_ticks == 120:
+						fifth.close()
+						print("PASS fifth peer denied during full lobby")
+					return
 				_click("Start match")
 			elif not host and voted < 0:
 				voted = 0
@@ -134,9 +156,11 @@ func _physics_process(_delta: float) -> void:
 			if finished != played:
 				if battle:
 					var scores: Dictionary = GameState.results
-					var guest_id: int = scores.keys().filter(func(id: int) -> bool: return id != 1)[0]
+					var guest_id: int = scores.keys().filter(func(id: int) -> bool: return scores[id].slot == 1)[0]
 					var expected := 1 if played == 1 else 0
 					moved = saw_damage and saw_ko and saw_shield and scores[1].deaths == expected and scores[guest_id].kos == expected and main.get_node("Combat").shots.is_empty()
+					if count == 4:
+						moved = moved and saw_blaster and saw_mine
 					landed = moved
 					print("Battle ",played," validated ", moved, " KOs ", scores[guest_id].kos)
 				if not moved or not landed:
@@ -179,8 +203,17 @@ func _battle() -> void:
 			GameState.ticks = 870 if played == 1 else 90
 	if played == 2:
 		return
-	if not host and not saw_ko and driver.ammo and driver.ammo != fired:
-		fired = driver.ammo
+	if count == 4:
+		var gunner: Node = main.players.get_node("2")
+		if gunner.weapon == 1 and gunner.charges == 5:
+			saw_blaster = true
+		for shot: Dictionary in main.get_node("Combat").shots.values():
+			if shot.kind == 2:
+				saw_mine = true
+	var local: Node = main.players.get_node(str(GameState.roster[multiplayer.get_unique_id()].slot))
+	if not host and not saw_ko and local.ammo and local.ammo != fired:
+		fired = local.ammo
+		print("Firing weapon ",local.weapon)
 		main.get_node("Combat").fire()
 		main.get_node("Combat").fire()
 	if target.hp == 40 and not saw_damage:

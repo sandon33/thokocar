@@ -5,6 +5,10 @@ const STEP := 1.0 / 60
 var driver_id: int
 var hp := 100
 var ammo := 0
+var weapon := 0
+var charges := 0
+var next_fire := 0
+var turbo_until := -1
 var revive_at := -1
 var shield_until := -1
 var shield := MeshInstance3D.new()
@@ -184,7 +188,7 @@ func _step(command: Vector3) -> void:
 	on_pad = touching
 	var target := command.y * (22 if command.y > 0 else 10)
 	var rate := 7.0 if command.y == 0 else (28.0 if command.y * speed < 0 else 16.0)
-	if boost > 0 and command.y >= 0:
+	if (boost > 0 or GameState.ticks > turbo_until and turbo_until >= 0) and command.y >= 0:
 		target = 31
 		rate = 48
 	speed = move_toward(speed, target, rate*STEP)
@@ -329,7 +333,7 @@ func _visuals(delta: float) -> void:
 			wheel.rotation.y = -steer*0.48
 	if local:
 		var mode := "SHIFT   /   DRIFT"
-		if boost:
+		if boost or (turbo_until >= 0 and GameState.ticks > turbo_until):
 			mode = "BOOST"
 		elif charge:
 			mode = "RELEASE!" if charge == 45 else "DRIFT   %d%%" % roundi(charge * 100.0 / 45)

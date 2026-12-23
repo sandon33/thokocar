@@ -13,13 +13,15 @@ HOST = ("127.0.0.1", 7654)
 PROFILES = {"local": (0, 0, 0), "typical": (40, 5, .01), "degraded": (75, 15, .03)}
 
 
-def run(exe, profile, drivers):
+def run(exe, profile, drivers, battle):
     delay, jitter, loss = PROFILES[profile]
     rng = random.Random(7654)
     cmd = [exe, "--headless", "--max-fps", "60", "--quit-after", "3900",
            "tests/rooms.tscn", "--"]
     if drivers == 4:
         cmd.append("four")
+    if battle:
+        cmd.append("battle")
     clients, processes, pending = {}, [], []
     serial = dropped = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -84,5 +86,6 @@ if __name__ == "__main__":
     parser.add_argument("exe")
     parser.add_argument("profile", choices=PROFILES)
     parser.add_argument("--drivers", type=int, choices=[2, 4], default=4)
+    parser.add_argument("--battle", action="store_true")
     args = parser.parse_args()
-    raise SystemExit(0 if run(args.exe, args.profile, args.drivers) else 1)
+    raise SystemExit(0 if run(args.exe, args.profile, args.drivers, args.battle) else 1)

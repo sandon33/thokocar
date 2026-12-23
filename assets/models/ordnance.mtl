@@ -1,0 +1,7 @@
+newmtl Graphite
+Kd 0.12 0.15 0.22
+newmtl Gold
+Kd 1.0 0.67 0.04
+newmtl Beacon
+Kd 1 0.06 0.02
+Ke 1 0.08 0.02

@@ -12,6 +12,7 @@ func _ready() -> void:
 	add_child(main)
 	var combat := main.get_node("Combat") as Combat
 	combat.set_physics_process(false)
+	combat.roll = func() -> int: return 0
 	GameState.phase = GameState.Phase.ACTIVE
 	GameState.round_id = 1
 	GameState.ticks = 9000
@@ -55,7 +56,7 @@ func _ready() -> void:
 	assert(not hits.has(2))
 	b.shield_until = -1
 	combat._blast(b.position + Vector3.UP,2,hits)
-	assert(hits[2] == [2])
+	assert(hits[2] == {2:60})
 	combat._kill(b,2)
 	assert(GameState.roster[2].deaths == 1 and GameState.roster[2].kos == 0)
 	assert(not b.model.visible and b.collision_layer == 0)
@@ -71,9 +72,114 @@ func _ready() -> void:
 		a.chase.rotation.y = 0
 		b.position = Vector3(3,1.8,5)
 		b.rotation.y = PI
+		combat._spawn(1,200,1,Vector3(-2.6,0.03,20),Vector3.ZERO,Combat.Weapon.MINE)
+		combat._spawn(1,201,1,Vector3(2.8,1.6,17),Vector3.FORWARD,Combat.Weapon.CANNON)
+		combat.shots[200].age = 48
+		combat._mine_tick(200,combat.shots[200],{})
 		a._visuals(0.016)
 		for i in 10:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("res://.godot/battle.png")
+		for preview_id in [200,201]:
+			combat._end(1,preview_id,Vector3.ZERO,false)
+	await _weapons(combat,a,b)
 	get_tree().quit()
+
+
+func _weapons(combat: Combat, a: Kart, b: Kart) -> void:
+	GameState.set_physics_process(false)
+	var totals := [0,0,0,0,0]
+	for roll in 100:
+		combat._grant(a,roll)
+		totals[a.weapon] += 1
+	assert(totals == [30,25,15,20,10])
+	a.position = Vector3(0,0,22)
+	a.rotation.y = PI/2
+	b.position = Vector3(-8,0,22)
+	b.shield_until = -1
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	combat._grant(a,30)
+	var token := a.ammo
+	combat._launch(a)
+	combat._launch(a)
+	assert(a.charges == 5 and combat.shots.size() == 1)
+	for i in 9:
+		combat._advance()
+	assert(b.hp == 80)
+	GameState.ticks -= 9
+	combat._request(1,a.life,token,1)
+	assert(combat.requests.is_empty())
+	combat._request(1,a.life,token,2)
+	assert(combat.requests.size() == 1)
+	combat.requests.clear()
+	print("PASS weighted rolls, blaster damage, cooldown and stale sequence")
+
+	b.position = Vector3(-4,0,22)
+	await get_tree().physics_frame
+	combat._grant(a,70)
+	combat._launch(a)
+	combat._launch(a)
+	assert(a.charges == 1)
+	for i in 12:
+		combat._advance()
+	assert(b.hp == 25)
+	GameState.ticks -= 30
+	a.rotation.y = -PI/2
+	combat._launch(a)
+	var bounced := false
+	for i in 300:
+		combat._advance()
+		for shot: Dictionary in combat.shots.values():
+			bounced = bounced or shot.bounces > 0
+			assert(shot.bounces <= 3)
+	assert(bounced and combat.shots.is_empty())
+	print("PASS cannon impact, charge interval, bounce and expiry")
+
+	a.position = Vector3(30.4,0,22)
+	a.rotation.y = PI/2
+	combat._grant(a,55)
+	combat._launch(a)
+	assert(a.charges == 1 and combat.shots.is_empty())
+	a.position = Vector3(0,0,22)
+	b.position = Vector3(6,0,22)
+	await get_tree().physics_frame
+	combat._launch(a)
+	assert(combat.shots.size() == 1)
+	a.position = Vector3(-5,0,22)
+	b.position = Vector3(2.25,0,22)
+	for i in 47:
+		combat._advance()
+	assert(b.hp == 25)
+	combat._advance()
+	assert(b.hp == 0 and combat.shots.is_empty())
+	print("PASS blocked mine placement, arming delay and detonation")
+	combat._revive(b)
+	b.shield_until = -1
+	b.position = a.position + Vector3.RIGHT*2
+	combat._grant(a,90)
+	combat._launch(a)
+	assert(combat._turbo(a))
+	combat._advance()
+	combat._advance()
+	assert(b.hp == 50)
+	assert(not combat._damage(a,2,100,{}))
+	b.position.x += 3
+	combat._advance()
+	b.position.x -= 3
+	combat._advance()
+	assert(b.hp == 50)
+	GameState.ticks -= 60
+	b.position.x += 3
+	combat._advance()
+	b.position.x -= 3
+	combat._advance()
+	assert(b.hp == 0)
+	a.position = Vector3(0,0,18)
+	combat._collect()
+	assert(a.ammo == 0)
+	GameState.ticks -= 180
+	combat._collect()
+	assert(not combat._turbo(a) and a.ammo > 0)
+	print("PASS turbo shielding, ram contact, pickup lockout and expiry")
