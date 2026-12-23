@@ -3,6 +3,11 @@ extends CharacterBody3D
 const Yard := preload("res://scenes/switchyard.gd")
 const STEP := 1.0 / 60
 var driver_id: int
+var hp := 100
+var ammo := 0
+var revive_at := -1
+var shield_until := -1
+var shield := MeshInstance3D.new()
 var paint: Color
 var local: bool
 var speed := 0.0
@@ -39,6 +44,17 @@ var diagnostics: Label
 
 func _ready() -> void:
 	round_number = GameState.round_id
+	var bubble := SphereMesh.new()
+	bubble.radius = 1.65
+	bubble.height = 3.3
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.albedo_color = Color(0.1,0.9,1.0,0.32)
+	bubble.material = glass
+	shield.mesh = bubble
+	shield.position.y = 0.9
+	shield.visible = false
+	add_child(shield)
 	local = driver_id == multiplayer.get_unique_id()
 	camera.current = local
 	if local:
@@ -92,6 +108,9 @@ func _input_sample() -> Vector3:
 func _physics_process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.ACTIVE or GameState.round_id != round_number:
 		return
+	shield.visible = hp > 0 and shield_until < GameState.ticks and shield_until >= 0
+	if hp <= 0:
+		return
 	if multiplayer.is_server():
 		_step(_input_sample() if local else _next_command())
 		_separate()
@@ -118,7 +137,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _enqueue(id: int, generation: int, number: int, batch: PackedVector3Array) -> void:
-	if id != driver_id or generation != life or number <= ack or number > 12000:
+	if hp <= 0 or id != driver_id or generation != life or number <= ack or number > 12000:
 		return
 	if number > ack + 12:
 		queue.clear()
@@ -178,8 +197,6 @@ func _step(command: Vector3) -> void:
 	if is_on_wall():
 		speed = velocity.dot(-basis.z)
 		charge = 0
-	if position.y < -5 and multiplayer.is_server():
-		respawn(Yard.SPAWNS[int(str(name))] + Vector3.UP)
 
 
 func respawn(point: Vector3) -> void:
@@ -215,7 +232,7 @@ func _reset_life(generation: int, point: Vector3, yaw: float) -> void:
 
 func _separate() -> void:
 	for other: CharacterBody3D in get_parent().get_children():
-		if other == self:
+		if other == self or other.hp <= 0:
 			continue
 		var offset := position - other.position
 		if offset.length_squared() < 4:

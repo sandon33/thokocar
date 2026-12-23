@@ -10,14 +10,15 @@ The [Smash Karts controls](https://smashkarts.io/) are a reference for how quick
 
 ## 1. Project audit
 
-**Phase 2 complete for the desktop prototype** — Private rooms, name and paint selection, ready checks, loading, countdown, kart driving in Switchyard, temporary results and rematch. Sections 2–6 describe the intended release. Combat starts in Phase 3.
+**Phase 3 complete for the desktop prototype** — Private rooms, Switchyard kart driving, rocket combat, ranked results and rematch. Sections 2–6 describe the intended release. All nine crates currently grant a single rocket. The five-weapon weight table starts in Phase 4.
 
 | Inspected file | Current behavior | Next change |
 | --- | --- | --- |
 | `project.godot` | Godot 4.8, Forward+, D3D12 on Windows, Jolt, `Net` and `GameState` autoloads, `res://scenes/main.tscn` at startup. | Add driving actions and a custom icon later. |
-| `autoload/net.gd`, `autoload/game_state.gd` | ENet UDP 7654, three guests plus host, protocol 3. Reliable lifecycle, input batches and kart snapshots on separate channels. | Use matching builds. Measure real LAN and internet performance. |
-| `scenes/main.tscn`, `main.gd` | Four-slot spawner, Switchyard blockout and ready room. | Add pickups at the nine markers. |
-| `scenes/player.tscn`, `player.gd` | Host simulation, local replay, remote interpolation, boost and chase camera. F3 shows correction size and pending inputs. Life IDs isolate respawns. | Reuse host respawn for KOs in Phase 3. |
+| `autoload/net.gd`, `autoload/game_state.gd` | ENet UDP 7654, three guests plus host, protocol 4. Reliable lifecycle, input batches and kart snapshots on separate channels. | Use matching builds. Measure real LAN and internet performance. |
+| `scenes/main.tscn`, `main.gd` | Four-slot spawner, Switchyard blockout, ready room and ranked results. | Polish results during Phase 5. |
+| `scenes/combat.gd` | Nine pickup markers, authoritative rocket sweeps and splash, HP, KO feed, respawn and immunity. | Extend the single-use pickup token to the Phase 4 roster. |
+| `scenes/player.tscn`, `player.gd` | Host simulation, local replay, remote interpolation, boost and chase camera. F3 shows correction size and pending inputs. Life IDs isolate respawns. | Add extra weapon effects in Phase 4. |
 | `assets/models/kart.glb` | Paintable Blender kart with four animated wheels. Rebuild from repo root with `blender -b --factory-startup -P tools/build_kart.py`. | Replace blockout scenery during the art pass. |
 
 Loopback tests do not establish internet latency, four-player throughput or frame rate under combat load.
@@ -258,6 +259,8 @@ Use the existing Godot 4.8 standard project and typed GDScript. Work one phase a
 
 ### Phase briefs for Codex
 
+**Phase 3 checkpoint.** Two local Godot 4.8 processes completed a real 10,800-tick match with scripted driving positions. The guest collected and fired twice, with duplicate requests for each pickup. The host recorded 40 HP after the first rocket and a KO after the refill. Both peers observed the protected respawn, one KO at results and zero after a shortened rematch. Run `godot --headless tests/rooms.tscn -- host battle full` and a second process with `guest battle full`. Omit `full` on both for a short run. Run `godot --headless tests/combat.tscn` for crate arbitration, refill timing, cover, shield and self-KO checks. Four-player combat and internet testing remain open.
+
 **Phase 1 complete on loopback.** Two Godot 4.8 processes passed cancelled join, ready, loading, countdown, two shortened rounds, guest rematch voting and host exit back to the menu. The normal main scene also started without errors through Godot MCP. The results table shows zero KOs and deaths until Phase 3. LAN, four-player load and full-length matches remain untested.
 
 **Phase 2 checkpoint.** Godot 4.8 debug processes ran two 5-second driving rounds per profile. Each process checked one local driver and camera, the same kart crossing the deck and reaching the far wall, then a forced respawn and rematch. The host injected a previous-life input after reset and verified an empty queue and neutral control. Client and host landing samples were within 0.06 m. The kart was built in Blender background mode and its exported wheel nodes and materials were checked through live Blender MCP.
@@ -290,7 +293,8 @@ Use each brief with sections 2–6 as the acceptance specification. At every ste
 1. Open `E:\WORK\GAME\godotgame1\new-game-project\project.godot` in Godot `4.8.stable.official.6b1d9928d`. The local executable is `E:\WORK\installed\Godot_v4.8-stable_win64\Godot_v4.8-stable_win64.exe`. Other machines can open the repository's `project.godot` directly.
 2. In **Debug → Customize Run Instances**, enable two instances and press **F5**. Confirm **Thokocar** in both windows.
 3. Pick names and colors. Host in the first and join `127.0.0.1` in the second. Guest presses **Ready**, host presses **Start match**. After three seconds, use WASD or arrows to drive. Hold Shift or right mouse while turning above 10 m/s and release when charged. F3 toggles diagnostics. Escape opens leave confirmation. At results the guest votes before the host selects **Rematch**.
-4. Close the host. Check the client shows its menu and a disconnect message. Loopback checks plumbing only. Use a second device for LAN tests.
+4. Collect a gold crate and press Space or left click to fire. Two 60-damage hits destroy a full-health kart. Stand clear of your own blast. Crates refill in 8 s. A KO costs 3 s before respawn, then 2 s of protection unless you fire.
+5. Close the host. Check the client shows its menu and a disconnect message. Loopback checks plumbing only. Use a second device for LAN tests.
 
 ### Test matrix for the planned game
 

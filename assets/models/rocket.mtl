@@ -1,0 +1,9 @@
+newmtl Coral
+Kd 1.0 0.12 0.04
+newmtl Ivory
+Kd 1.0 0.96 0.8
+newmtl Steel
+Kd 0.1 0.18 0.28
+newmtl Flame
+Kd 1.0 0.74 0.05
+Ke 1.0 0.44 0.03

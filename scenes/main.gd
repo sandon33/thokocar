@@ -139,7 +139,28 @@ func _room() -> void:
 	var final := GameState.phase == Phase.RESULTS
 	var table := GameState.results if final else GameState.roster
 	_label("Round %d   /   Results" % GameState.round_id if final else "Ready room   /   %d of 4" % table.size(), 22)
-	for slot in 4:
+	var order: Array = table.keys()
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var x: Dictionary = table[a]
+		var y: Dictionary = table[b]
+		if final:
+			if x.left != y.left:
+				return not x.left
+			if x.kos != y.kos:
+				return x.kos > y.kos
+			if x.deaths != y.deaths:
+				return x.deaths < y.deaths
+		return x.slot < y.slot)
+	var rank := 1
+	for index in 4:
+		var slot: int = table[order[index]].slot if final and index < order.size() else index
+		if final and index >= order.size():
+			break
+		if final and index > 0:
+			var prev: Dictionary = table[order[index-1]]
+			var next: Dictionary = table[order[index]]
+			if prev.kos != next.kos or prev.deaths != next.deaths:
+				rank = index + 1
 		var line := _label("%02d     Open slot" % (slot + 1), 17, Color("83a0b7"))
 		for id: int in table:
 			var row: Dictionary = table[id]
@@ -153,6 +174,9 @@ func _room() -> void:
 				elif id != 1 and GameState.roster[id].ready:
 					detail += "  ·  Voted"
 			line.text = "%02d     %s%s     /     %s" % [slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
+			if final:
+				var badge := "—" if row.left else ("WIN" if rank == 1 else "#%d" % rank)
+				line.text = "%s   %s · P%d    /    %s" % [badge, row.name, slot + 1, detail]
 			line.modulate = GameState.PAINT[row.paint]
 			line.add_theme_color_override("font_color", Color.WHITE)
 	var actions := _row()

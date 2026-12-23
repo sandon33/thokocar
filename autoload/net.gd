@@ -4,7 +4,7 @@ signal closed(reason: String)
 
 const PORT: int = 7654
 const MAX_PLAYERS: int = 4
-const PROTOCOL: int = 3
+const PROTOCOL: int = 4
 var join_port: int = PORT
 var peer: ENetMultiplayerPeer
 var deadline: int = 0

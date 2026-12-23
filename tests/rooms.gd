@@ -14,6 +14,12 @@ var landed := false
 var errors: Array[float] = []
 var frame := 0
 var voted := -1
+var battle := false
+var full := false
+var saw_damage := false
+var saw_ko := false
+var saw_shield := false
+var fired := 0
 
 
 func _ready() -> void:
@@ -21,6 +27,8 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	host = OS.get_cmdline_user_args().has("host")
+	battle = OS.get_cmdline_user_args().has("battle")
+	full = OS.get_cmdline_user_args().has("full")
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("port="):
 			Net.join_port = arg.get_slice("=",1).to_int()
@@ -49,12 +57,18 @@ func _click(caption: String) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if Time.get_ticks_msec() - started > 60000:
+	if Time.get_ticks_msec() - started > (245000 if full else 60000):
 		push_error("Timeout in phase %d: %s" % [GameState.phase, GameState.message])
 		get_tree().quit(3)
 		return
 	match GameState.phase:
 		Phase.COUNTDOWN:
+			if battle:
+				if main.players.get_child_count() == count:
+					main.players.get_node("0").position = Vector3(6,0.02,24)
+					main.players.get_node("1").position = Vector3(15,0.02,24)
+					main.players.get_node("1").rotation.y = PI/2
+				return
 			if main.players.get_child_count() == count:
 				var runner := main.players.get_node("1") as CharacterBody3D
 				runner.position = Vector3(0,0.02,21)
@@ -70,6 +84,9 @@ func _physics_process(_delta: float) -> void:
 				voted = 0
 				_click("Ready")
 		Phase.ACTIVE:
+			if battle:
+				_battle()
+				return
 			if played < GameState.round_id:
 				assert(main.players.get_child_count() == count)
 				played += 1
@@ -115,6 +132,13 @@ func _physics_process(_delta: float) -> void:
 				assert(guest.life == 1 and guest.position.distance_to(Vector3(8,0,22)) < 0.2)
 		Phase.RESULTS:
 			if finished != played:
+				if battle:
+					var scores: Dictionary = GameState.results
+					var guest_id: int = scores.keys().filter(func(id: int) -> bool: return id != 1)[0]
+					var expected := 1 if played == 1 else 0
+					moved = saw_damage and saw_ko and saw_shield and scores[1].deaths == expected and scores[guest_id].kos == expected and main.get_node("Combat").shots.is_empty()
+					landed = moved
+					print("Battle ",played," validated ", moved, " KOs ", scores[guest_id].kos)
 				if not moved or not landed:
 					push_error("Guest movement or snapshot missing")
 					get_tree().quit(4)
@@ -143,3 +167,30 @@ func _physics_process(_delta: float) -> void:
 
 func _record(meters: float) -> void:
 	errors.append(meters)
+
+
+func _battle() -> void:
+	var target: Node = main.players.get_node("0")
+	var driver: Node = main.players.get_node("1")
+	if played != GameState.round_id:
+		played = GameState.round_id
+		print("Battle start ",played," ticks ",GameState.ticks)
+		if host and (not full or played == 2):
+			GameState.ticks = 870 if played == 1 else 90
+	if played == 2:
+		return
+	if not host and not saw_ko and driver.ammo and driver.ammo != fired:
+		fired = driver.ammo
+		main.get_node("Combat").fire()
+		main.get_node("Combat").fire()
+	if target.hp == 40 and not saw_damage:
+		saw_damage = true
+		print("First hit ", GameState.ticks)
+	if target.hp == 0 and not saw_ko:
+		saw_ko = true
+		print("KO ", GameState.ticks)
+	if saw_ko and target.hp == 100 and target.shield.visible and not saw_shield:
+		saw_shield = true
+		print("Shielded respawn ",GameState.ticks)
+	if saw_ko:
+		fired = driver.ammo
