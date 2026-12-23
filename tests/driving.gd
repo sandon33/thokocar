@@ -44,4 +44,5 @@ func _ready() -> void:
 	passed = passed and kart.boost == 39 and kart.charge == 0
 	if not passed:
 		push_error("Driving test failed")
+	await GameAudio.shutdown()
 	get_tree().quit(0 if passed else 1)

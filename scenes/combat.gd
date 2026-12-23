@@ -28,9 +28,8 @@ var feed: Array[Dictionary] = []
 var effects: Array[Node3D] = []
 var dirty := false
 var hud := CanvasLayer.new()
-var status := Label.new()
+var instruments := preload("res://scenes/instruments.gd").new()
 var notices := Label.new()
-var standings := Label.new()
 @onready var players: Node3D = $"../Players"
 
 
@@ -44,20 +43,16 @@ func _ready() -> void:
 			_crate(point.position)
 	add_child(hud)
 	hud.layer = 0
-	for label: Label in [status, notices, standings]:
+	hud.add_child(instruments)
+	for label: Label in [notices]:
 		hud.add_child(label)
 		label.add_theme_constant_override("outline_size", 6)
 		label.add_theme_color_override("font_outline_color", Color("102337"))
 		label.add_theme_font_size_override("font_size", 18)
-	status.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	status.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	status.position -= Vector2(24,64)
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	notices.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	notices.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	notices.position += Vector2(-24,22)
 	notices.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	standings.position = Vector2(24,60)
 	_phase()
 
 
@@ -336,6 +331,7 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 	var mesh := MeshInstance3D.new()
 	add_child(mesh)
 	mesh.position = origin
+	GameAudio.cue(["rocket","bolt","mine","cannon"][kind],-6,origin)
 	match kind:
 		Weapon.MINE:
 			mesh.mesh = Mine
@@ -364,6 +360,25 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 		_:
 			mesh.mesh = Rocket
 			mesh.look_at(origin+velocity)
+			var trail := CPUParticles3D.new()
+			trail.amount = 15 if Preferences.low else 30
+			trail.lifetime = 0.09 if Preferences.reduced else 0.19
+			trail.gravity = Vector3.ZERO
+			trail.position.z = 0.48
+			var spark := SphereMesh.new()
+			spark.radius = 0.14
+			spark.height = 0.28
+			spark.radial_segments = 8
+			spark.rings = 4
+			var flame := StandardMaterial3D.new()
+			flame.vertex_color_use_as_albedo = true
+			flame.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			flame.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			spark.material = flame
+			trail.color_ramp = Gradient.new()
+			trail.color_ramp.colors = PackedColorArray([Color("fff38a"),Color("ff672000")])
+			trail.mesh = spark
+			mesh.add_child(trail)
 	shots[token] = {"owner":id,"mesh":mesh,"velocity":velocity,"age":0,"kind":kind,"bounces":0}
 
 
@@ -384,9 +399,11 @@ func _beep(mesh: Node3D) -> void:
 		return
 	var sound := AudioStreamPlayer3D.new()
 	sound.stream = warning_tone
+	sound.bus = "Effects"
 	sound.unit_size = 6
 	sound.max_distance = 24
 	add_child(sound)
+	sound.add_to_group("SpatialCues")
 	sound.position = mesh.position
 	sound.finished.connect(sound.queue_free)
 	sound.play()
@@ -419,6 +436,7 @@ func _mine_tick(token: int, shot: Dictionary, hits: Dictionary) -> void:
 @rpc("authority","call_local","reliable")
 func _bounce(number: int, token: int, point: Vector3, velocity: Vector3) -> void:
 	if number == round_id and shots.has(token):
+		GameAudio.cue("bounce",-9,point)
 		shots[token].mesh.position = point
 		shots[token].velocity = velocity
 		shots[token].bounces += 1
@@ -525,20 +543,46 @@ func _end(number: int, token: int, point: Vector3, explode: bool) -> void:
 	shots[token].mesh.queue_free()
 	shots.erase(token)
 	if explode:
-		var ball := MeshInstance3D.new()
-		ball.mesh = SphereMesh.new()
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color("ff9838")
-		ball.material_override = mat
-		add_child(ball)
-		ball.position = point
-		effects.append(ball)
-		var tween := ball.create_tween()
-		tween.tween_property(ball,"scale",Vector3.ONE*5,0.12)
-		tween.tween_property(ball,"scale",Vector3.ZERO,0.22)
-		tween.tween_callback(effects.erase.bind(ball))
-		tween.tween_callback(ball.queue_free)
+		GameAudio.cue("boom",-2,point)
+		_burst(point)
+
+
+func _burst(point: Vector3) -> void:
+	var burst := Node3D.new()
+	add_child(burst)
+	burst.position = point
+	effects.append(burst)
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.94
+	torus.outer_radius = 1.0
+	ring.mesh = torus
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color("ffdf76")
+	ring.material_override = glow
+	burst.add_child(ring)
+	var tween := burst.create_tween().set_parallel()
+	tween.tween_property(ring,"scale",Vector3(4,0.1,4),0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var count := 4 if Preferences.low or Preferences.reduced else 13
+	for i in count:
+		var puff := MeshInstance3D.new()
+		var shape := SphereMesh.new()
+		shape.radial_segments = 10
+		shape.rings = 5
+		puff.mesh = shape
+		var mat := glow.duplicate() as StandardMaterial3D
+		mat.albedo_color = Color("ffb33b") if i%2 else Color("fff2ad")
+		puff.material_override = mat
+		burst.add_child(puff)
+		var offset := Vector3(cos(i*2.4),0.25+0.25*(i%4),sin(i*2.4))
+		var reach := 0.8 if Preferences.reduced else 1.4+i%3*0.55
+		tween.tween_property(puff,"position",offset*reach,0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.tween_property(puff,"scale",Vector3.ONE*1.8,0.1)
+		tween.tween_property(puff,"scale",Vector3.ZERO,0.29).set_delay(0.1)
+		tween.tween_property(mat,"albedo_color",Color("ba4532"),0.3)
+	tween.chain().tween_callback(effects.erase.bind(burst))
+	tween.chain().tween_callback(burst.queue_free)
 
 
 func _kill(kart: Kart, attacker: int) -> void:
@@ -600,24 +644,23 @@ func _process(delta: float) -> void:
 		return
 	for i in crates.size():
 		var crate := crates[i]
-		crate.rotate_y(delta*PI/2)
-		crate.position.y = centers[i].y + 0.15*sin(GameState.ticks*0.05)
+		if not Preferences.reduced:
+			crate.rotate_y(delta*PI/2)
+		crate.position.y = centers[i].y + (0.0 if Preferences.reduced else 0.15*sin(GameState.ticks*0.05))
 	var kart := _kart(multiplayer.get_unique_id())
 	if not kart:
 		return
-	var weapon := "%s ×%d  [SPACE]" % [NAMES[kart.weapon],kart.charges] if kart.ammo else "FIND A CRATE"
+	var weapon := "%s ×%d" % [NAMES[kart.weapon],kart.charges] if kart.ammo else "FIND A CRATE"
+	GameAudio.drive(kart.speed,kart.boost > 0 or _turbo(kart),kart.ammo,kart.hp)
 	if _turbo(kart):
 		weapon = "RAM   %.1f s" % ((GameState.ticks-kart.turbo_until)/60.0)
-	status.text = "%d HP    /    %s" % [kart.hp, weapon]
-	if kart.shield.visible:
-		status.text = "SHIELD    /    " + status.text
-	if kart.hp <= 0:
-		status.text = "RESPAWN IN %d" % maxi(1,ceili((GameState.ticks-kart.revive_at)/60.0))
+	instruments.kart = kart
+	instruments.weapon = weapon
+	instruments.expanded = Input.is_key_pressed(KEY_TAB) and not get_parent().confirming
+	instruments.queue_redraw()
 	while feed and GameState.ticks <= feed[0].expires:
 		feed.pop_front()
 	notices.text = "\n".join(feed.map(func(line: Dictionary) -> String: return line.text))
-	var lines := PackedStringArray()
-	for row: Dictionary in GameState.roster.values():
-		if not row.left:
-			lines.append("%d KO   %s" % [row.kos,row.name])
-	standings.text = "\n".join(lines)
+	instruments.standings = GameState.roster.values().filter(func(row: Dictionary) -> bool: return not row.left)
+	instruments.standings.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		return a.kos > b.kos if a.kos != b.kos else a.deaths < b.deaths)

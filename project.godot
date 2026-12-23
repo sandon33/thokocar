@@ -19,9 +19,13 @@ config/icon="res://icon.svg"
 
 Net="*res://autoload/net.gd"
 GameState="*res://autoload/game_state.gd"
+Preferences="*res://autoload/preferences.gd"
+GameAudio="*res://autoload/game_audio.gd"
 
 [display]
 
+window/size/viewport_width=1280
+window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 

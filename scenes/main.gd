@@ -16,6 +16,8 @@ var address := "127.0.0.1"
 var editing := false
 var confirming := false
 var previous := Phase.MENU
+var options := false
+var garage := preload("res://scenes/garage.gd").new()
 
 
 func _ready() -> void:
@@ -23,20 +25,20 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	GameState.prepare.connect(_prepare)
 	GameState.departed.connect(_remove_player)
+	overlay.add_child(garage)
 	overlay.add_child(screen)
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var backdrop := ColorRect.new()
-	backdrop.color = Color("091727")
-	overlay.add_child(backdrop)
-	overlay.move_child(backdrop, 0)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	screen.visibility_changed.connect(func() -> void: backdrop.visible = screen.visible)
+	screen.anchor_left = 0.54
+	screen.visibility_changed.connect(func() -> void: garage.visible = screen.visible)
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _style(INK, 22))
+	var surround := _style(INK, 28)
+	surround.border_color = Color("27465d")
+	surround.set_border_width_all(2)
+	card.add_theme_stylebox_override("panel", surround)
 	screen.add_child(card)
 	card.add_child(panel)
-	panel.custom_minimum_size.x = 440
-	panel.add_theme_constant_override("separation", 10)
+	panel.custom_minimum_size.x = 464
+	panel.add_theme_constant_override("separation", 13)
 	for label: Label in [clock, banner]:
 		overlay.add_child(label)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -49,6 +51,7 @@ func _ready() -> void:
 	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	clock.add_theme_stylebox_override("normal",_style(Color("081a2ced"),10))
 	_refresh()
 
 
@@ -81,18 +84,25 @@ func _button(parent: Control, caption: String, action: Callable, primary: bool =
 	button.text = caption
 	button.custom_minimum_size.y = 44
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size",18 if primary else 16)
+	var focus := _style(Color.TRANSPARENT,0)
+	focus.set_border_width_all(3)
+	focus.border_color = Color("68eaff")
+	button.add_theme_stylebox_override("focus",focus)
 	var base := LIME if primary else Color("25455f")
 	button.add_theme_stylebox_override("normal", _style(base))
 	button.add_theme_stylebox_override("hover", _style(base.lightened(0.2)))
 	button.add_theme_stylebox_override("pressed", _style(base.darkened(0.15)))
-	for key in ["font_color", "font_hover_color", "font_pressed_color"]:
+	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		button.add_theme_color_override(key, INK if primary else Color.WHITE)
 	parent.add_child(button)
+	button.pressed.connect(GameAudio.cue.bind("click",-16.0))
 	button.pressed.connect(action)
 	return button
 
 
 func _profile() -> void:
+	_label("DRIVER NAME",14,Color("9bc2d6"))
 	var field := LineEdit.new()
 	field.text = GameState.driver_name
 	field.placeholder_text = "Driver name"
@@ -100,6 +110,8 @@ func _profile() -> void:
 	field.custom_minimum_size.y = 44
 	field.text_changed.connect(func(value: String) -> void: GameState.driver_name = value)
 	panel.add_child(field)
+	_field_style(field)
+	_label("KART PAINT",14,Color("9bc2d6"))
 	var colors := _row()
 	var names := ["Coral", "Blue", "Gold", "Mint"]
 	for i in 4:
@@ -114,11 +126,23 @@ func _paint(index: int, colors: HBoxContainer) -> void:
 		button.text = button.text.trim_prefix("✓ ")
 		if button.get_index() == index:
 			button.text = "✓ " + button.text
+		var tone: Color = GameState.PAINT[button.get_index()]
+		button.add_theme_stylebox_override("normal",_style(tone if button.get_index() == index else tone.darkened(0.76)))
+		button.add_theme_color_override("font_color", INK if button.get_index() == index else tone)
+		button.add_theme_color_override("font_focus_color", INK if button.get_index() == index else tone)
+
+
+func _field_style(field: LineEdit) -> void:
+	field.add_theme_stylebox_override("normal",_style(Color("091727"),12))
+	field.add_theme_color_override("font_placeholder_color",Color("85a7bf"))
+	field.add_theme_color_override("caret_color",LIME)
+	field.add_theme_font_size_override("font_size",17)
 
 
 func _menu() -> void:
 	_profile()
 	_button(panel, "Host room", GameState.connect_room.bind(true, ""), true)
+	_label("JOIN BY IP",14,Color("9bc2d6"))
 	var row := _row()
 	var ip := LineEdit.new()
 	ip.text = address
@@ -128,7 +152,9 @@ func _menu() -> void:
 	ip.text_changed.connect(func(value: String) -> void: address = value)
 	ip.text_submitted.connect(func(value: String) -> void: GameState.connect_room(false, value))
 	row.add_child(ip)
+	_field_style(ip)
 	_button(row, "Join room", _join)
+	_button(panel,"Settings",_settings)
 
 
 func _join() -> void:
@@ -162,6 +188,9 @@ func _room() -> void:
 			if prev.kos != next.kos or prev.deaths != next.deaths:
 				rank = index + 1
 		var line := _label("%02d     Open slot" % (slot + 1), 17, Color("83a0b7"))
+		line.add_theme_stylebox_override("normal",_style(Color("091727"),11))
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.custom_minimum_size.x = 450
 		for id: int in table:
 			var row: Dictionary = table[id]
 			if row.slot != slot:
@@ -176,9 +205,8 @@ func _room() -> void:
 			line.text = "%02d     %s%s     /     %s" % [slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
 			if final:
 				var badge := "—" if row.left else ("WIN" if rank == 1 else "#%d" % rank)
-				line.text = "%s   %s · P%d    /    %s" % [badge, row.name, slot + 1, detail]
-			line.modulate = GameState.PAINT[row.paint]
-			line.add_theme_color_override("font_color", Color.WHITE)
+				line.text = "%s   %s · P%d\n%s" % [badge, row.name, slot + 1, detail]
+			line.add_theme_color_override("font_color", GameState.PAINT[row.paint])
 	var actions := _row()
 	if multiplayer.is_server():
 		var wait := GameState.waiting()
@@ -220,6 +248,9 @@ func _resume() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if options and event.is_action_pressed("ui_cancel"):
+		_close_settings()
+		return
 	if event.is_action_pressed("ui_cancel") and GameState.phase in [Phase.COUNTDOWN, Phase.ACTIVE, Phase.LOADING]:
 		if confirming:
 			_resume()
@@ -231,6 +262,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _refresh() -> void:
 	var phase := GameState.phase
 	if previous != phase:
+		options = false
 		editing = false
 		confirming = false
 		if phase == Phase.COUNTDOWN and multiplayer.is_server():
@@ -250,15 +282,20 @@ func _refresh() -> void:
 	banner.visible = clock.visible
 	if not screen.visible:
 		return
-	_label("Thokocar", 36, LIME)
+	_focus_first.call_deferred()
+	if options:
+		_options_panel()
+		return
 	if confirming:
+		_label("Pit stop",30,LIME)
 		_label("Close the room for everyone?" if multiplayer.is_server() else "Leave this match?")
 		_button(panel, "Stay", _resume, true)
+		_button(panel,"Settings",_settings)
 		_button(panel, "Leave", Net.close)
 		return
 	match phase:
 		Phase.MENU:
-			_label("PRIVATE ROOM     /     2–4 DRIVERS", 15, Color("8ad7fa"))
+			_label("Driver garage",32,Color("fff9e9"))
 			_menu()
 		Phase.CONNECTING:
 			_label("Connecting to " + address)
@@ -273,10 +310,64 @@ func _refresh() -> void:
 			_label("Waiting for the arena…")
 			_button(panel, "Leave", _leave)
 	if GameState.message:
-		_label(GameState.message, 15, Color("ffb88e"))
+		_label(GameState.message, 15, Color("ffb88e")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _focus_first() -> void:
+	if not screen.visible:
+		return
+	for item: Control in panel.find_children("*","Control",true,false):
+		if item.focus_mode == Control.FOCUS_ALL and not (item is Button and item.disabled):
+			item.grab_focus()
+			return
+
+
+func _settings() -> void:
+	options = true
+	_refresh()
+
+
+func _close_settings() -> void:
+	options = false
+	Preferences.save()
+	_refresh()
+
+
+func _options_panel() -> void:
+	_label("Settings",30,LIME)
+	_label("Master volume")
+	var volume := HSlider.new()
+	volume.value = Preferences.volume * 100
+	volume.value_changed.connect(func(value: float) -> void:
+		Preferences.volume = value / 100
+		Preferences.apply())
+	panel.add_child(volume)
+	for channel in ["music","effects"]:
+		_label(channel.capitalize())
+		var slider := HSlider.new()
+		slider.value = Preferences.get(channel)*100
+		slider.value_changed.connect(func(value: float) -> void:
+			Preferences.set(channel,value/100)
+			Preferences.apply())
+		panel.add_child(slider)
+	var motion := CheckButton.new()
+	motion.text = "Reduce motion"
+	motion.button_pressed = Preferences.reduced
+	motion.toggled.connect(func(value: bool) -> void: Preferences.reduced = value)
+	panel.add_child(motion)
+	var quality := CheckButton.new()
+	quality.text = "Low graphics"
+	quality.button_pressed = Preferences.low
+	quality.toggled.connect(func(value: bool) -> void:
+		Preferences.low = value
+		Preferences.apply())
+	panel.add_child(quality)
+	_label("WASD / arrows     Drive\nShift / right click     Drift\nSpace / left click     Use weapon\nTab     Standings        Esc     Menu",17,Color("aad4e6"))
+	_button(panel,"Done",_close_settings,true)
 
 
 func _process(_delta: float) -> void:
+	$DirectionalLight3D.shadow_enabled = not Preferences.low
 	if not clock.visible:
 		return
 	var seconds := ceili(GameState.ticks / 60.0)

@@ -10,7 +10,7 @@ The [Smash Karts controls](https://smashkarts.io/) are a reference for how quick
 
 ## 1. Project audit
 
-**Phase 4 complete for the desktop prototype** — Private rooms, Switchyard driving, five weighted pickups, ranked results and rematch. Phase 5 covers presentation and accessibility. Sections 2–6 include release targets still to be verified.
+**Phase 5 desktop checkpoint** — Private rooms, Switchyard driving, five weighted pickups, ranked results and rematch. The presentation pass includes a 3D garage, keyboard navigation, combat instruments, audio, effects and accessibility controls. Phase 6 covers Windows export, independent devices and performance measurements.
 
 | Inspected file | Current behavior | Next change |
 | --- | --- | --- |
@@ -258,6 +258,10 @@ Use the existing Godot 4.8 standard project and typed GDScript. Work one phase a
 | `autoload/audio_bus.gd`, `assets/` | Local audio routing and optional asset loading. Store models, textures, audio, fonts, UI icons and licenses separately. |
 
 ### Phase briefs for Codex
+
+**Phase 5 checkpoint.** The garage previews paint. Tab navigates menus and expands standings during play. Settings persist master, music and effects levels, reduced motion and Low graphics. Reduced motion stops garage rotation, crate motion, drift smoke, boost jets and FOV changes. Low removes MSAA, sun shadows and drift smoke while retaining hazard cues. Switchyard has marked ramps, numbered freight panels and a procedural road surface. GameAudio loops the original 32-second Switchyard track and synthesizes motor, weapon and feedback sounds.
+
+Run `godot tests/presentation.tscn` at 1024 × 768, 1280 × 720 and 1680 × 720. All three passed paint selection, settings navigation and layout checks with four maximum-length names. Use `godot --fixed-fps 60 tests/combat.tscn -- preview low` for the reduced-motion Low preview. Omit `low` for the normal view. Both passed combat assertions. Four local peers finished two short rounds with 67 of 5,692 datagrams dropped. Repeat on physical devices before release. Headphone balance and accessibility at custom OS scaling still need human playtesting.
 
 **Phase 4 checkpoint.** Four local processes completed two abbreviated rounds with an attempted fifth connection during the full lobby. The typical profile dropped 67 of 5,683 datagrams. The degraded profile dropped 181 of 5,687 and checked blaster charge count and mine presence on all peers in addition to the rocket KO, protected respawn, rematch and reset. Run `python tests/links.py "PATH_TO_GODOT_CONSOLE" degraded --battle`. These tests use scripted positions and deterministic pickups. They do not measure a public internet session.
 

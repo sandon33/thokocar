@@ -17,8 +17,8 @@ func _ready() -> void:
 	GameState.round_id = 1
 	GameState.ticks = 9000
 	GameState.roster = {
-		1: {"slot":0,"name":"Nova","left":false,"kos":0,"deaths":0},
-		2: {"slot":1,"name":"Bolt","left":false,"kos":0,"deaths":0}}
+		1: {"slot":0,"paint":0,"name":"Nova","left":false,"kos":0,"deaths":0},
+		2: {"slot":1,"paint":3,"name":"Bolt","left":false,"kos":0,"deaths":0}}
 	GameState.changed.emit()
 	var a := main._make_player(Vector3i(1,0,0)) as Kart
 	var b := main._make_player(Vector3i(2,1,3)) as Kart
@@ -67,6 +67,10 @@ func _ready() -> void:
 	assert(b.position.x < 0 and b.position.z < 0)
 	print("PASS crate contest, refill, duplicate fire, cover, shield, self-KO and far spawn")
 	if OS.get_cmdline_user_args().has("preview"):
+		if OS.get_cmdline_user_args().has("low"):
+			Preferences.low = true
+			Preferences.reduced = true
+			Preferences.apply()
 		a.position = Vector3(0,0,21)
 		a.rotation.y = 0
 		a.chase.rotation.y = 0
@@ -74,16 +78,19 @@ func _ready() -> void:
 		b.rotation.y = PI
 		combat._spawn(1,200,1,Vector3(-2.6,0.03,20),Vector3.ZERO,Combat.Weapon.MINE)
 		combat._spawn(1,201,1,Vector3(2.8,1.6,17),Vector3.FORWARD,Combat.Weapon.CANNON)
+		combat._spawn(1,202,1,Vector3(-3.5,1,15),Vector3.FORWARD*38,Combat.Weapon.ROCKET)
+		combat._burst(Vector3(5.8,1.4,12))
 		combat.shots[200].age = 48
 		combat._mine_tick(200,combat.shots[200],{})
 		a._visuals(0.016)
 		for i in 10:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("res://.godot/battle.png")
-		for preview_id in [200,201]:
+		get_viewport().get_texture().get_image().save_png("res://.godot/battle-low.png" if Preferences.low else "res://.godot/battle.png")
+		for preview_id in [200,201,202]:
 			combat._end(1,preview_id,Vector3.ZERO,false)
 	await _weapons(combat,a,b)
+	await GameAudio.shutdown()
 	get_tree().quit()
 
 

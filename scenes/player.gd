@@ -38,8 +38,9 @@ var snap_count := 0
 var round_number: int
 var pending_state := PackedVector3Array()
 var pending_ack := 0
-var readout: Label
 var diagnostics: Label
+var smoke: Array[CPUParticles3D] = []
+var jets: Array[CPUParticles3D] = []
 
 @onready var model: Node3D = $Model
 @onready var chase: SpringArm3D = $Chase
@@ -48,6 +49,9 @@ var diagnostics: Label
 
 func _ready() -> void:
 	round_number = GameState.round_id
+	for side in [-1,1]:
+		smoke.append(_plume(Vector3(side*0.82,0.17,1.0),false))
+		jets.append(_plume(Vector3(side*0.36,0.55,1.35),true))
 	var bubble := SphereMesh.new()
 	bubble.radius = 1.65
 	bubble.height = 3.3
@@ -65,13 +69,6 @@ func _ready() -> void:
 		var hud := CanvasLayer.new()
 		add_child(hud)
 		hud.layer = 0
-		readout = Label.new()
-		hud.add_child(readout)
-		readout.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-		readout.position += Vector2(24,-64)
-		readout.add_theme_font_size_override("font_size", 21)
-		readout.add_theme_constant_override("outline_size", 6)
-		readout.add_theme_color_override("font_outline_color", Color("102337"))
 		diagnostics = Label.new()
 		hud.add_child(diagnostics)
 		diagnostics.position = Vector2(24,24)
@@ -91,6 +88,35 @@ func _ready() -> void:
 		var surface := part.get_active_material(0)
 		if surface and surface.resource_name == "Paint":
 			part.material_override = material
+
+
+func _plume(point: Vector3, jet: bool) -> CPUParticles3D:
+	var plume := CPUParticles3D.new()
+	plume.emitting = false
+	plume.amount = 20 if jet else 12
+	plume.lifetime = 0.17 if jet else 0.5
+	plume.direction = Vector3.BACK
+	plume.spread = 8 if jet else 25
+	plume.gravity = Vector3.ZERO if jet else Vector3.UP*2.5
+	plume.initial_velocity_min = 5.0 if jet else 0.4
+	plume.initial_velocity_max = 8.0 if jet else 1.2
+	var shape := SphereMesh.new()
+	shape.radial_segments = 8
+	shape.rings = 3
+	shape.radius = 0.09 if jet else 0.23
+	shape.height = shape.radius*2
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shape.material = mat
+	plume.mesh = shape
+	plume.color_ramp = Gradient.new()
+	plume.color_ramp.colors = PackedColorArray([Color("9cffff") if jet else Color("dbe4ec88"),Color("32dcff00") if jet else Color("e5eaf200")])
+	plume.position = point
+	plume.local_coords = jet
+	model.add_child(plume)
+	return plume
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -319,9 +345,16 @@ func _interpolate() -> void:
 		rotation.y = a[2].x
 	speed = a[2].y
 	steer = a[2].z
+	charge = int(a[3].x)
+	boost = int(a[3].y)
 
 
 func _visuals(delta: float) -> void:
+	var boosting := boost > 0 or (turbo_until >= 0 and GameState.ticks > turbo_until)
+	for plume in jets:
+		plume.emitting = boosting and not Preferences.reduced
+	for plume in smoke:
+		plume.emitting = charge > 0 and not Preferences.low and not Preferences.reduced
 	correction = correction.lerp(Vector3.ZERO, 1-exp(-delta*14))
 	model.position = basis.inverse()*correction
 	model.rotation.z = lerp_angle(model.rotation.z, steer*speed*0.004,0.2)
@@ -332,15 +365,8 @@ func _visuals(delta: float) -> void:
 		if wheel.name.begins_with("Front"):
 			wheel.rotation.y = -steer*0.48
 	if local:
-		var mode := "SHIFT   /   DRIFT"
-		if boost or (turbo_until >= 0 and GameState.ticks > turbo_until):
-			mode = "BOOST"
-		elif charge:
-			mode = "RELEASE!" if charge == 45 else "DRIFT   %d%%" % roundi(charge * 100.0 / 45)
-		readout.text = "%03d  KM/H     %s" % [roundi(absf(speed)*3.6),mode]
-		readout.modulate = Color("c5f34c") if boost or charge == 45 else Color.WHITE
 		if diagnostics.visible:
 			diagnostics.text = "%d FPS   /   correction %.2f m   /   snaps %d   /   pending %d" % [Engine.get_frames_per_second(), correction_m, snap_count, history.size()]
 		chase.global_position = model.global_position + Vector3.UP * 1.5
 		chase.rotation.y = lerp_angle(chase.rotation.y,rotation.y,1-exp(-delta*12))
-		camera.fov = lerpf(camera.fov,76 if boost > 0 else 68,0.12)
+		camera.fov = lerpf(camera.fov,76 if boosting and not Preferences.reduced else 68,0.12)
