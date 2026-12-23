@@ -408,6 +408,64 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 			trail.mesh = spark
 			mesh.add_child(trail)
 	shots[token] = {"owner":id,"mesh":mesh,"velocity":velocity,"age":0,"kind":kind,"bounces":0}
+	if kind != Weapon.MINE:
+		_muzzle_flash(origin, kind)
+		if id == multiplayer.get_unique_id():
+			var shooter := _kart(id)
+			if shooter:
+				shooter.add_shake(0.16 if kind in [Weapon.ROCKET, Weapon.CANNON] else 0.06)
+
+
+func _muzzle_flash(point: Vector3, kind: int) -> void:
+	if effects.size() > (2 if Preferences.low else 6):
+		return
+	var flash := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.34 if kind == Weapon.BLASTER else 0.52
+	sphere.height = sphere.radius * 2.0
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color("66fffc") if kind == Weapon.BLASTER else Color("ffe88a")
+	sphere.material = mat
+	flash.mesh = sphere
+	flash.position = point
+	add_child(flash)
+	effects.append(flash)
+	var tween := flash.create_tween().set_parallel()
+	tween.tween_property(flash, "scale", Vector3.ONE * 1.9, 0.11)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 0.11)
+	tween.chain().tween_callback(effects.erase.bind(flash))
+	tween.chain().tween_callback(flash.queue_free)
+
+
+func _bounce_sparks(point: Vector3) -> void:
+	if effects.size() > (2 if Preferences.low else 6):
+		return
+	var cluster := Node3D.new()
+	cluster.position = point
+	add_child(cluster)
+	effects.append(cluster)
+	var tween := cluster.create_tween().set_parallel()
+	var count := 4 if Preferences.low or Preferences.reduced else 7
+	for i in count:
+		var spark := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.12, 0.12, 0.28)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color("fff2a6") if i % 2 == 0 else Color("ffae35")
+		box.material = mat
+		spark.mesh = box
+		var ang := i * TAU / count
+		var dir := Vector3(cos(ang), 0.35 + 0.15 * (i % 3), sin(ang)).normalized()
+		cluster.add_child(spark)
+		tween.tween_property(spark, "position", dir * (1.1 if Preferences.reduced else 1.9), 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.tween_property(spark, "scale", Vector3.ZERO, 0.22)
+	tween.chain().tween_callback(effects.erase.bind(cluster))
+	tween.chain().tween_callback(cluster.queue_free)
 
 
 func _make_tone() -> AudioStreamWAV:
@@ -468,6 +526,7 @@ func _mine_tick(token: int, shot: Dictionary, hits: Dictionary) -> void:
 func _bounce(number: int, token: int, point: Vector3, velocity: Vector3) -> void:
 	if number == round_id and shots.has(token):
 		GameAudio.cue("bounce",-9,point)
+		_bounce_sparks(point)
 		shots[token].mesh.position = point
 		shots[token].velocity = velocity
 		shots[token].bounces += 1

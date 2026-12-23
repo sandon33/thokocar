@@ -51,6 +51,9 @@ const COVER_STACKS := [
 	Vector3(20, 0, 10),
 ]
 var materials := {}
+var crane_trolley := Node3D.new()
+var tower_beacon_mat := StandardMaterial3D.new()
+var anim_time := 0.0
 
 
 static func spawn_yaw(slot: int) -> float:
@@ -192,18 +195,26 @@ func _ready() -> void:
 		_marker(point, "Crates")
 	for point: Vector3 in SPAWNS:
 		_marker(point, "Starts")
-	# Crane silhouette on the north skyline.
+	# Crane silhouette on the north skyline with animated suspended cargo trolley.
 	for x in [-18, 18]:
 		_box(Vector3(x, 8, -41), Vector3(1.7, 16, 2), SUN)
 	_box(Vector3(0, 16, -41), Vector3(51, 2, 2), SUN)
-	_box(Vector3(6, 12, -41), Vector3(0.2, 7, 0.2), INK)
-	_box(Vector3(6, 8, -41), Vector3(8, 3, 3), Color("eb6345"))
-	_sign("THOKOCAR", Vector3(6, 8, -39.45), 0, 0.014)
+	crane_trolley.position = Vector3(6, 0, -41)
+	add_child(crane_trolley)
+	var cable := _box(Vector3(0, 12, 0), Vector3(0.2, 7, 0.2), INK)
+	cable.reparent(crane_trolley, false)
+	cable.position = Vector3(0, 12, 0)
+	var cargo := _box(Vector3(0, 8, 0), Vector3(8, 3, 3), Color("eb6345"))
+	cargo.reparent(crane_trolley, false)
+	cargo.position = Vector3(0, 8, 0)
+	var crane_sign := _sign("THOKOCAR", Vector3(0, 8, 1.55), 0, 0.014)
+	crane_sign.reparent(crane_trolley, false)
+	crane_sign.position = Vector3(0, 8, 1.55)
 	_box(Vector3(0, 4.4, -36), Vector3(16, 2.8, 0.6), INK)
 	_sign("DOCK SIX  /  SY", Vector3(0, 4.4, -35.63), 0, 0.019)
 	for x in [-8, 8]:
 		_box(Vector3(x, 4.4, -36), Vector3(0.4, 2.8, 0.64), SUN)
-	# Striped water tower beyond the south wall.
+	# Striped water tower beyond the south wall + blinking aviation beacon.
 	for x in [-3, 3]:
 		for z in [40, 46]:
 			_box(Vector3(x, 6, z), Vector3(0.6, 12, 0.6), INK)
@@ -217,11 +228,32 @@ func _ready() -> void:
 		band.mesh = tank
 		band.position = Vector3(0, 12 + i * 1.2, 43)
 		add_child(band)
+	var beacon := MeshInstance3D.new()
+	var b_sphere := SphereMesh.new()
+	b_sphere.radius = 0.55
+	b_sphere.height = 1.1
+	tower_beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tower_beacon_mat.albedo_color = Color("ff3b3b")
+	b_sphere.material = tower_beacon_mat
+	beacon.mesh = b_sphere
+	beacon.position = Vector3(0, 18.8, 43)
+	add_child(beacon)
 	for i in 9:
 		_box(Vector3(-20 + 5 * i, 16, -39.95), Vector3(2.5, 1.5, 0.15), INK)
 	for x in [-18, 18]:
 		for h in range(4, 15, 3):
 			_box(Vector3(x, h, -41), Vector3(1.78, 0.6, 2.08), WHITE)
+
+
+func _process(delta: float) -> void:
+	if Preferences.low or Preferences.reduced:
+		tower_beacon_mat.albedo_color = Color("ff3b3b")
+		return
+	anim_time += delta
+	# Gentle cargo slide across the north gantry.
+	crane_trolley.position.x = sin(anim_time * 0.22) * 11.0
+	var pulse := 0.5 + 0.5 * sin(anim_time * 3.5)
+	tower_beacon_mat.albedo_color = Color("6b1d24").lerp(Color("ff3b3b"), pulse)
 
 
 func _marker(point: Vector3, group: String) -> void:
@@ -231,7 +263,7 @@ func _marker(point: Vector3, group: String) -> void:
 	marker.add_to_group(group)
 
 
-func _sign(title: String, point: Vector3, yaw: float, scale_px: float) -> void:
+func _sign(title: String, point: Vector3, yaw: float, scale_px: float) -> Label3D:
 	var label := Label3D.new()
 	label.text = title
 	label.position = point
@@ -241,6 +273,7 @@ func _sign(title: String, point: Vector3, yaw: float, scale_px: float) -> void:
 	label.outline_size = 4
 	label.modulate = WHITE
 	add_child(label)
+	return label
 
 
 func _box(point: Vector3, size: Vector3, color: Color, solid: bool = false, yaw: float = 0, pitch: float = 0) -> MeshInstance3D:
