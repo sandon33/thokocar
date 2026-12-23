@@ -26,6 +26,7 @@ var serial := 0
 var round_id := -1
 var feed: Array[Dictionary] = []
 var effects: Array[Node3D] = []
+var last_ko_text := ""
 var dirty := false
 var hud := CanvasLayer.new()
 var instruments := preload("res://scenes/instruments.gd").new()
@@ -101,6 +102,7 @@ func _phase() -> void:
 	shots.clear()
 	requests.clear()
 	feed.clear()
+	last_ko_text = ""
 	serial = 0
 	accepted.clear()
 	contacts.clear()
@@ -354,6 +356,20 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 			ring.mesh = torus
 			ring.position.y = 0.12
 			mesh.add_child(ring)
+			# Exact 2.6 m trigger radius indicator on the floor for readable danger zone.
+			var zone := MeshInstance3D.new()
+			var outer := TorusMesh.new()
+			outer.inner_radius = 2.52
+			outer.outer_radius = 2.62
+			var zmat := StandardMaterial3D.new()
+			zmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			zmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			zmat.albedo_color = Color(1.0, 0.25, 0.35, 0.38)
+			outer.material = zmat
+			zone.mesh = outer
+			zone.position.y = 0.04
+			zone.visible = false
+			mesh.add_child(zone)
 		Weapon.CANNON:
 			mesh.mesh = Cannon
 		Weapon.BLASTER:
@@ -425,7 +441,9 @@ func _mine_tick(token: int, shot: Dictionary, hits: Dictionary) -> void:
 	var ring: MeshInstance3D = shot.mesh.get_child(0)
 	if shot.age == 48:
 		ring.mesh.material.albedo_color = Color("ff2244")
-	ring.visible = shot.age % 18 < 12
+		if shot.mesh.get_child_count() > 1:
+			shot.mesh.get_child(1).visible = true
+	ring.visible = true if Preferences.reduced else (shot.age % 18 < 12)
 	if shot.age % 60 == 48:
 		_beep(shot.mesh)
 	if not multiplayer.is_server():
@@ -572,7 +590,9 @@ func _burst(point: Vector3) -> void:
 	burst.add_child(ring)
 	var tween := burst.create_tween().set_parallel()
 	tween.tween_property(ring,"scale",Vector3(4,0.1,4),0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	var count := 4 if Preferences.low or Preferences.reduced else 13
+	var max_bursts := 2 if Preferences.low else 4
+	var full_burst := effects.size() <= max_bursts
+	var count := (4 if Preferences.low or Preferences.reduced else 13) if full_burst else 0
 	for i in count:
 		var puff := MeshInstance3D.new()
 		var shape := SphereMesh.new()
@@ -610,7 +630,17 @@ func _kill(kart: Kart, attacker: int) -> void:
 	kart.collision_layer = 0
 	kart.revive_at = GameState.ticks - 180
 	_notice.rpc(round_id,text)
+	if id == multiplayer.get_unique_id():
+		last_ko_text = text
+	elif multiplayer.get_peers().has(id):
+		_ko_banner.rpc_id(id, round_id, text)
 	dirty = true
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ko_banner(number: int, text: String) -> void:
+	if number == round_id:
+		last_ko_text = text
 
 
 @rpc("authority","call_local","reliable")
@@ -691,6 +721,7 @@ func _process(delta: float) -> void:
 		weapon = "RAM   %.1f s" % ((GameState.ticks-kart.turbo_until)/60.0)
 	instruments.kart = kart
 	instruments.weapon = weapon
+	instruments.ko_text = last_ko_text if kart.hp <= 0 else ""
 	instruments.expanded = Input.is_key_pressed(KEY_TAB) and not get_parent().confirming
 	instruments.queue_redraw()
 	while feed and GameState.ticks <= feed[0].expires:

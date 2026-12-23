@@ -217,6 +217,12 @@ func _room() -> void:
 			if row.slot != slot:
 				continue
 			var detail := "Host" if id == 1 else ("Ready" if row.ready else "Waiting")
+			if not final and id != 1 and multiplayer.is_server() and Net.peer:
+				var enet_peer := Net.peer.get_peer(id)
+				if enet_peer:
+					var rtt := int(enet_peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+					if rtt > 0:
+						detail += " · %d ms" % rtt
 			if final:
 				var gone: bool = row.left or (GameState.roster.has(id) and GameState.roster[id].left)
 				if not gone and id != 1:

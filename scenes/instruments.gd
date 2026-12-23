@@ -7,6 +7,7 @@ const LIGHT := Color("eefaff")
 const ALERT := Color("ff775a")
 var kart: CharacterBody3D
 var weapon := ""
+var ko_text := ""
 var standings: Array = []
 var expanded := false
 
@@ -70,9 +71,17 @@ func _draw() -> void:
 				draw_circle(p+Vector2(-5,-5),6,LIGHT)
 			4:
 				draw_colored_polygon([p+Vector2(-18,-14),p+Vector2(0,-21),p+Vector2(18,-14),p+Vector2(15,5),p+Vector2(0,21),p+Vector2(-15,5)],CYAN)
-	if hp <= 0 or kart.shield.visible:
-		var msg := "SHIELD ACTIVE" if hp > 0 else "RESPAWN IN %d" % maxi(1,ceili((GameState.ticks-kart.revive_at)/60.0))
-		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-136),msg,HORIZONTAL_ALIGNMENT_CENTER,size.x,22,CYAN)
+	if hp <= 0:
+		if not ko_text.is_empty():
+			draw_string(ThemeDB.fallback_font,Vector2(0,size.y*0.42),ko_text,HORIZONTAL_ALIGNMENT_CENTER,size.x,26,ALERT)
+		var msg := "RESPAWN IN %d" % maxi(1,ceili((GameState.ticks-kart.revive_at)/60.0))
+		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-136),msg,HORIZONTAL_ALIGNMENT_CENTER,size.x,24,CYAN)
+	elif kart.shield.visible:
+		var is_turbo: bool = kart.turbo_until >= 0 and GameState.ticks > kart.turbo_until
+		var rem: float = maxf(0.0, (GameState.ticks - (kart.turbo_until if is_turbo else kart.shield_until)) / 60.0)
+		var badge := "◆ TURBO SHIELD  %.1fs" % rem if is_turbo else "○ SPAWN IMMUNE  %.1fs" % rem
+		var tint := CYAN if is_turbo else Color("ffd264")
+		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-136),badge,HORIZONTAL_ALIGNMENT_CENTER,size.x,22,tint)
 	var origin := Vector2(30,65)
 	if expanded:
 		var total_h := 64 + standings.size() * 44

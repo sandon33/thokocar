@@ -53,5 +53,37 @@ func _ready() -> void:
 	passed = passed and kart.boost == 39 and kart.charge == 0
 	if not passed:
 		push_error("Driving test failed")
+		await GameAudio.shutdown()
+		get_tree().quit(1)
+		return
+	# Opening pickup parity: all 6 Dock Six spawns reach their opening crate within 0.5 s.
+	var yard := main.get_node("Switchyard")
+	var times: Array[float] = []
+	for slot in yard.SPAWNS.size():
+		kart.position = yard.SPAWNS[slot] + Vector3.UP * 0.02
+		kart.rotation.y = yard.spawn_yaw(slot)
+		kart.velocity = Vector3.ZERO
+		kart.speed = 0.0
+		kart.charge = 0
+		kart.boost = 0
+		kart.on_pad = false
+		var target_crate: Vector3 = yard.SPAWN_TARGETS[slot]
+		var hit_tick := -1
+		for tick in 180:
+			kart._step(Vector3(0, 1, 0))
+			if kart.position.distance_to(target_crate) <= 1.6:
+				hit_tick = tick + 1
+				break
+		if hit_tick < 0:
+			push_error("Slot %d did not reach opening crate" % slot)
+			await GameAudio.shutdown()
+			get_tree().quit(1)
+			return
+		times.append(hit_tick / 60.0)
+	var spread: float = float(times.max()) - float(times.min())
+	print("Opening crate times (s) ", times, " spread ", spread)
+	passed = passed and spread <= 0.5
+	if not passed:
+		push_error("Opening pickup parity exceeded 0.5 s")
 	await GameAudio.shutdown()
 	get_tree().quit(0 if passed else 1)

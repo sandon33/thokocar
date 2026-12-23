@@ -139,6 +139,9 @@ func _physics_process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.ACTIVE or GameState.round_id != round_number:
 		return
 	shield.visible = hp > 0 and shield_until < GameState.ticks and shield_until >= 0
+	if shield.visible:
+		var is_turbo: bool = turbo_until >= 0 and GameState.ticks > turbo_until
+		(shield.mesh.material as StandardMaterial3D).albedo_color = Color(0.1, 0.9, 1.0, 0.32) if is_turbo else Color(1.0, 0.82, 0.32, 0.28)
 	if hp <= 0:
 		return
 	if multiplayer.is_server():
