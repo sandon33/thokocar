@@ -154,10 +154,20 @@ func _ready() -> void:
 			_sign("%s / 0%d" % ["E" if east else "W", i + 1], cover + Vector3.UP * 1.52 + Vector3.BACK.rotated(Vector3.UP, angle) * 2.18, angle, 0.005)
 		for h in [0.22, 2.75]:
 			_box(cover + Vector3.UP * h, Vector3(4.04, 0.33, 4.04), SUN)
-	# Short opening-fire dividers blocking direct corner-to-corner shots.
+	# Short opening-fire dividers blocking direct corner-to-corner shots (smooth box collider + GLB visual).
+	var barrier_scene := preload("res://assets/models/barrier.glb")
 	for divider: Vector3 in [Vector3(-7, 0, -24), Vector3(7, 0, 24)]:
-		_box(divider + Vector3.UP * 1.1, Vector3(2.4, 2.2, 4.0), INK, true)
-		_box(divider + Vector3.UP * 2.05, Vector3(2.48, 0.32, 4.08), SUN)
+		var visual := barrier_scene.instantiate() as Node3D
+		visual.position = divider
+		add_child(visual)
+		var body := StaticBody3D.new()
+		var collision := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(2.4, 2.2, 4.0)
+		collision.shape = shape
+		body.position = divider + Vector3.UP * 1.1
+		body.add_child(collision)
+		add_child(body)
 	# Four tangential boost strips in the east/west outer lanes (aligned along Z).
 	for pad: Vector3 in PADS:
 		_box(pad + Vector3.UP * 0.02, Vector3(4, 0.03, 6), INK)
