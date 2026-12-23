@@ -1,10 +1,12 @@
 extends Node3D
 
 const Kart := preload("res://scenes/player.gd")
-const Rocket := preload("res://assets/models/rocket.obj")
+const Rocket := preload("res://assets/models/rocket.glb")
 const Yard := preload("res://scenes/switchyard.gd")
-const Mine := preload("res://assets/models/mine.obj")
-const Cannon := preload("res://assets/models/cannon.obj")
+const Mine := preload("res://assets/models/mine.glb")
+const Cannon := preload("res://assets/models/cannon.glb")
+const Bolt := preload("res://assets/models/blaster_bolt.glb")
+const CrateModel := preload("res://assets/models/charge_crate.glb")
 enum Weapon { ROCKET, BLASTER, MINE, CANNON, TURBO }
 const NAMES := ["ROCKET", "BLASTER", "MINE", "RICOCHET", "TURBO SHIELD"]
 const CHARGES := [1,6,1,2,1]
@@ -67,23 +69,15 @@ func _crate(at: Vector3) -> void:
 	box.position = at + Vector3.UP
 	crates.append(box)
 	centers.append(box.position)
-	for i in 3:
-		var part := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(1.2,1.2,1.2) if i == 0 else Vector3(1.24,0.12,1.24)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("ffbd24") if i == 0 else Color("19283e")
-		mesh.material = mat
-		part.mesh = mesh
-		part.position.y = [0,0.46,-0.46][i]
-		box.add_child(part)
+	var visual := CrateModel.instantiate() as Node3D
+	box.add_child(visual)
 	for side in 4:
 		var symbol := Label3D.new()
 		symbol.text = "»"
 		symbol.pixel_size = 0.018
 		symbol.font_size = 58
 		symbol.rotation.y = side * PI / 2
-		symbol.position = symbol.basis.z * 0.61
+		symbol.position = symbol.basis.z * 0.62
 		box.add_child(symbol)
 
 
@@ -350,13 +344,14 @@ func _mine_clear(point: Vector3) -> bool:
 func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3, kind: int) -> void:
 	if number != round_id or shots.has(token):
 		return
-	var mesh := MeshInstance3D.new()
+	var mesh := Node3D.new()
 	add_child(mesh)
 	mesh.position = origin
 	GameAudio.cue(["rocket","bolt","mine","cannon"][kind],-6,origin)
 	match kind:
 		Weapon.MINE:
-			mesh.mesh = Mine
+			var mine_vis := Mine.instantiate() as Node3D
+			mesh.add_child(mine_vis)
 			var ring := MeshInstance3D.new()
 			var torus := TorusMesh.new()
 			torus.inner_radius = 0.76
@@ -383,19 +378,16 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 			zone.visible = false
 			mesh.add_child(zone)
 		Weapon.CANNON:
-			mesh.mesh = Cannon
+			var cannon_vis := Cannon.instantiate() as Node3D
+			mesh.add_child(cannon_vis)
 		Weapon.BLASTER:
-			var bolt := BoxMesh.new()
-			bolt.size = Vector3(0.16,0.16,1.1)
-			var mat := StandardMaterial3D.new()
-			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mat.albedo_color = Color("66fffc")
-			bolt.material = mat
-			mesh.mesh = bolt
-			mesh.look_at(origin+velocity)
+			var bolt_vis := Bolt.instantiate() as Node3D
+			mesh.add_child(bolt_vis)
+			mesh.look_at(origin + velocity)
 		_:
-			mesh.mesh = Rocket
-			mesh.look_at(origin+velocity)
+			var rocket_vis := Rocket.instantiate() as Node3D
+			mesh.add_child(rocket_vis)
+			mesh.look_at(origin + velocity)
 			var trail := CPUParticles3D.new()
 			trail.amount = 15 if Preferences.low else 30
 			trail.lifetime = 0.09 if Preferences.reduced else 0.19
@@ -450,11 +442,12 @@ func _mine_tick(token: int, shot: Dictionary, hits: Dictionary) -> void:
 		_beep(shot.mesh)
 	if shot.age < 48:
 		return
-	var ring: MeshInstance3D = shot.mesh.get_child(0)
+	# In _spawn(MINE), child 0 = mine_vis, child 1 = inner beacon ring, child 2 = 2.6 m outer radius ring.
+	var ring: MeshInstance3D = shot.mesh.get_child(1)
 	if shot.age == 48:
 		ring.mesh.material.albedo_color = Color("ff2244")
-		if shot.mesh.get_child_count() > 1:
-			shot.mesh.get_child(1).visible = true
+		if shot.mesh.get_child_count() > 2:
+			shot.mesh.get_child(2).visible = true
 	ring.visible = true if Preferences.reduced else (shot.age % 18 < 12)
 	if shot.age % 60 == 48:
 		_beep(shot.mesh)
@@ -493,6 +486,10 @@ func _advance() -> void:
 		var cannon: bool = shot.kind == Weapon.CANNON
 		if cannon:
 			shot.velocity.y -= 18.0/60
+			# Spin cannonball smoothly along travel for lively ricochet motion.
+			if not Preferences.reduced:
+				shot.mesh.rotate_x(0.18)
+				shot.mesh.rotate_z(0.09)
 		var point: Vector3 = shot.mesh.position
 		var next: Vector3 = point + shot.velocity/60.0
 		if multiplayer.is_server():
