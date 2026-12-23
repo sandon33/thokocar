@@ -4,7 +4,8 @@ signal closed(reason: String)
 
 const PORT: int = 7654
 const MAX_PLAYERS: int = 4
-const PROTOCOL: int = 1
+const PROTOCOL: int = 3
+var join_port: int = PORT
 var peer: ENetMultiplayerPeer
 var deadline: int = 0
 var pending: Dictionary[int, int] = {}
@@ -54,7 +55,7 @@ func join_game(ip: String) -> Error:
 	if not address.is_valid_ip_address():
 		return ERR_INVALID_PARAMETER
 	var client := ENetMultiplayerPeer.new()
-	var result := client.create_client(address, PORT)
+	var result := client.create_client(address, join_port)
 	if result == OK:
 		peer = client
 		deadline = Time.get_ticks_msec() + 10000

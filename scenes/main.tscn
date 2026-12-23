@@ -2,27 +2,12 @@
 
 [ext_resource type="Script" path="res://scenes/main.gd" id="1"]
 
-[sub_resource type="StandardMaterial3D" id="Slate"]
-albedo_color = Color(0.23, 0.39, 0.48, 1)
-
-[sub_resource type="BoxMesh" id="Ground"]
-material = SubResource("Slate")
-size = Vector3(60, 0.2, 60)
-
-[sub_resource type="BoxShape3D" id="Solid"]
-size = Vector3(60, 0.2, 60)
+[ext_resource type="PackedScene" path="res://scenes/arena_courtyard.tscn" id="2"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1")
 
-[node name="Floor" type="StaticBody3D" parent="."]
-position = Vector3(0, -0.1, 0)
-
-[node name="Mesh" type="MeshInstance3D" parent="Floor"]
-mesh = SubResource("Ground")
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Floor"]
-shape = SubResource("Solid")
+[node name="Switchyard" parent="." instance=ExtResource("2")]
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 rotation = Vector3(-0.95, -0.65, 0)

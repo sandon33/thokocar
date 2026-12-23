@@ -7,6 +7,13 @@ var host := false
 var finished := 0
 var played := 0
 var started := 0
+var moved := false
+var count := 2
+var crossed := false
+var landed := false
+var errors: Array[float] = []
+var frame := 0
+var voted := -1
 
 
 func _ready() -> void:
@@ -14,13 +21,18 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	host = OS.get_cmdline_user_args().has("host")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("port="):
+			Net.join_port = arg.get_slice("=",1).to_int()
+		if arg == "four":
+			count = 4
 	multiplayer.peer_connected.connect(func(id: int) -> void: print("Connected ", id))
 	GameState.changed.connect(func() -> void: print(Time.get_ticks_msec(), " phase ", GameState.phase))
 	main = preload("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	started = Time.get_ticks_msec()
 	GameState.driver_name = "Host" if host else "Guest"
-	if not host:
+	if not host and Net.join_port == Net.PORT:
 		_click("Join room")
 		_click("Cancel")
 		assert(GameState.phase == Phase.MENU and Net.peer == null)
@@ -43,28 +55,72 @@ func _physics_process(_delta: float) -> void:
 		return
 	match GameState.phase:
 		Phase.COUNTDOWN:
+			if main.players.get_child_count() == count:
+				var runner := main.players.get_node("1") as CharacterBody3D
+				runner.position = Vector3(0,0.02,21)
+				runner.rotation.y = 0
 			if host:
-				GameState.ticks = mini(GameState.ticks, 30)
+				GameState.ticks = mini(GameState.ticks, 60)
 		Phase.LOBBY:
-			if GameState.roster.size() != 2:
+			if GameState.roster.size() != count:
 				return
 			if host and GameState.waiting().is_empty():
 				_click("Start match")
-			elif not host and not GameState.roster[multiplayer.get_unique_id()].ready:
+			elif not host and voted < 0:
+				voted = 0
 				_click("Ready")
 		Phase.ACTIVE:
 			if played < GameState.round_id:
-				assert(main.players.get_child_count() == 2)
+				assert(main.players.get_child_count() == count)
 				played += 1
-				if not host:
-					Input.action_press("ui_up")
+				moved = false
+				crossed = false
+				landed = false
+				frame = 0
+				var owned := 0
+				for kart in main.players.get_children():
+					if kart.local:
+						owned += 1
+						assert(kart.driver_id == multiplayer.get_unique_id() and kart.camera.current)
+						kart.prediction_error.connect(_record)
+				assert(owned == 1)
+				Input.action_press("ui_up")
 				print("Active ", played)
 				if host:
-					GameState.ticks = 60
+					GameState.ticks = 300
+			var guest := main.players.get_node("1") as CharacterBody3D
+			frame += 1
+			if not guest.local:
+				if frame in [32, 113]:
+					Input.action_press("ui_right")
+				if frame in [73, 161]:
+					Input.action_release("ui_right")
+					Input.action_press("ui_left")
+				if frame in [100, 204]:
+					Input.action_release("ui_left")
+			if guest.position.y > 1.7 and absf(guest.position.z) < 8:
+				crossed = true
+			if crossed and guest.position.y < 0.12 and guest.position.z < -16 and not landed:
+				landed = true
+				print("Landing ", guest.position)
+			if guest.position.z < -28 and (host or guest.newest > 0):
+				moved = true
+			if frame == 245 and host:
+				guest.respawn(Vector3(8,0.02,22))
+				guest._enqueue(guest.driver_id, 0, 500, PackedVector3Array([Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE]))
+				assert(guest.queue.is_empty() and guest._next_command() == Vector3.ZERO)
+			if frame == 225:
+				Input.action_release("ui_up")
+			if frame == 285:
+				assert(guest.life == 1 and guest.position.distance_to(Vector3(8,0,22)) < 0.2)
 		Phase.RESULTS:
 			if finished != played:
+				if not moved or not landed:
+					push_error("Guest movement or snapshot missing")
+					get_tree().quit(4)
+					return
 				Input.action_release("ui_up")
-				assert(GameState.results.size() == 2)
+				assert(GameState.results.size() == count)
 				finished = played
 				print("Finished ", finished)
 			if host and GameState.waiting().is_empty():
@@ -73,9 +129,17 @@ func _physics_process(_delta: float) -> void:
 				else:
 					_click("Leave")
 					_click("Leave")
-			elif not host and not GameState.roster[multiplayer.get_unique_id()].ready:
+			elif not host and voted != played:
+				voted = played
 				_click("Vote rematch")
 		Phase.MENU:
 			if finished == 2 and main.players.get_child_count() == 0:
+				if not errors.is_empty():
+					errors.sort()
+					print("Correction p95 m ", errors[ceili(errors.size()*0.95)-1], " samples ", errors.size())
 				print("PASS two rounds, rematch and clean exit")
 				get_tree().quit()
+
+
+func _record(meters: float) -> void:
+	errors.append(meters)

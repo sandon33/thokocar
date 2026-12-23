@@ -3,10 +3,11 @@ extends Node
 signal changed
 signal prepare(round_number: int, arena: String)
 signal departed(id: int)
-signal input_received(slot: int, direction: Vector2)
+signal input_received(id: int, life: int, sequence: int, commands: PackedVector3Array)
+signal snapshot_received(id: int, life: int, tick: int, ack: int, state: PackedVector3Array)
 
 enum Phase { MENU, CONNECTING, LOBBY, LOADING, COUNTDOWN, ACTIVE, RESULTS }
-const ARENA := "prototype_floor"
+const ARENA := "switchyard"
 const PAINT := [Color("ff7265"), Color("57afff"), Color("ffd264"), Color("60edbf")]
 var phase := Phase.MENU
 var roster: Dictionary = {}
@@ -123,12 +124,22 @@ func vote(number: int, expected: int, value: bool) -> void:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
-func drive(number: int, direction: Vector2) -> void:
+func drive(number: int, life: int, sequence: int, commands: PackedVector3Array) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not multiplayer.is_server() or phase != Phase.ACTIVE or number != round_id:
 		return
-	if roster.has(id) and not roster[id].left and direction.is_finite():
-		input_received.emit(roster[id].slot, direction.limit_length())
+	if not roster.has(id) or roster[id].left or commands.size() != 4:
+		return
+	for command in commands:
+		if not command.is_finite() or absf(command.x) > 1 or absf(command.y) > 1 or command.z < 0 or command.z > 1:
+			return
+	input_received.emit(id, life, sequence, commands)
+
+
+@rpc("authority", "call_remote", "unreliable", 2)
+func snapshot(number: int, id: int, life: int, tick: int, ack: int, state: PackedVector3Array) -> void:
+	if phase == Phase.ACTIVE and number == round_id:
+		snapshot_received.emit(id, life, tick, ack, state)
 
 
 func waiting() -> String:

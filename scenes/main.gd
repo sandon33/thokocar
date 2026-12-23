@@ -23,7 +23,6 @@ func _ready() -> void:
 	GameState.changed.connect(_refresh)
 	GameState.prepare.connect(_prepare)
 	GameState.departed.connect(_remove_player)
-	GameState.input_received.connect(_drive)
 	overlay.add_child(screen)
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var backdrop := ColorRect.new()
@@ -165,8 +164,8 @@ func _room() -> void:
 		if final:
 			_button(actions, "Back to lobby", GameState.lobby)
 	else:
-		var ready: bool = GameState.roster[multiplayer.get_unique_id()].ready
-		_button(actions, "Withdraw" if ready else ("Vote rematch" if final else "Ready"), GameState.vote.rpc_id.bind(1, GameState.round_id, GameState.phase, not ready), true)
+		var has_voted: bool = GameState.roster[multiplayer.get_unique_id()].ready
+		_button(actions, "Withdraw" if has_voted else ("Vote rematch" if final else "Ready"), GameState.vote.rpc_id.bind(1, GameState.round_id, GameState.phase, not has_voted), true)
 	if not final:
 		_button(actions, "Edit profile", _edit)
 	_button(actions, "Leave", _leave)
@@ -263,20 +262,19 @@ func _process(_delta: float) -> void:
 
 
 func _prepare(number: int, arena: String) -> void:
-	# Phase 1 uses the floor already loaded in Main.
 	await get_tree().physics_frame
-	if arena == GameState.ARENA and $Floor.is_inside_tree() and GameState.phase == Phase.LOADING:
+	if arena == GameState.ARENA and $Switchyard.is_inside_tree() and GameState.phase == Phase.LOADING:
 		GameState.arena_ready(number)
 
 
 func _make_player(data: Vector3i) -> Node:
 	var player := PLAYER.instantiate() as CharacterBody3D
 	player.name = str(data.y)
-	player.position = Vector3((data.y - 1.5) * 2.0, 1.05, 0)
+	player.position = $Switchyard.SPAWNS[data.y] + Vector3.UP * 0.02
+	# Aim past the near cover stack, into the open lane.
+	player.rotation.y = atan2(player.position.x, player.position.z) + 0.48
 	player.set("driver_id", data.x)
-	var material := StandardMaterial3D.new()
-	material.albedo_color = GameState.PAINT[data.z]
-	player.get_node("CapsuleMesh").material_override = material
+	player.set("paint", GameState.PAINT[data.z])
 	return player
 
 
@@ -284,10 +282,3 @@ func _remove_player(id: int) -> void:
 	for player in players.get_children():
 		if player.get("driver_id") == id:
 			player.queue_free()
-
-
-func _drive(slot: int, direction: Vector2) -> void:
-	var player := players.get_node_or_null(str(slot))
-	if player:
-		player.set("direction", direction)
-		player.set("last_input", Time.get_ticks_msec())

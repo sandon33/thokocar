@@ -10,15 +10,15 @@ The [Smash Karts controls](https://smashkarts.io/) are a reference for how quick
 
 ## 1. Project audit
 
-**Phase 1** — Private rooms, name and paint selection, ready checks, loading, countdown, timed capsule movement, temporary results and rematch. Combat and kart handling come later. Sections 2–6 describe the intended release.
+**Phase 2 complete for the desktop prototype** — Private rooms, name and paint selection, ready checks, loading, countdown, kart driving in Switchyard, temporary results and rematch. Sections 2–6 describe the intended release. Combat starts in Phase 3.
 
 | Inspected file | Current behavior | Next change |
 | --- | --- | --- |
 | `project.godot` | Godot 4.8, Forward+, D3D12 on Windows, Jolt, `Net` and `GameState` autoloads, `res://scenes/main.tscn` at startup. | Add driving actions and a custom icon later. |
-| `autoload/net.gd`, `autoload/game_state.gd` | ENet UDP 7654, three guests plus host. Profile handshake, timeout, cancellation, host clock, load acknowledgements and rematch votes. | Add prediction, snapshot history and metrics. |
-| `scenes/main.tscn`, `main.gd` | Ready room, flat 60 × 60 m floor, four-slot spawner. Capsules spawn during countdown. | Replace the floor with Switchyard. |
-| `scenes/player.tscn`, `player.gd` | Host moves capsules at 5 m/s from arrow inputs. Camera follows driver ID. Transform replication interval is 0.05 s. | Add kart handling and replace transform replication with snapshots. |
-| `assets/` | No playable kart art, production sound or arena kit is checked in. | Build with primitives first. Keep collision and pickup logic independent of imported visuals. |
+| `autoload/net.gd`, `autoload/game_state.gd` | ENet UDP 7654, three guests plus host, protocol 3. Reliable lifecycle, input batches and kart snapshots on separate channels. | Use matching builds. Measure real LAN and internet performance. |
+| `scenes/main.tscn`, `main.gd` | Four-slot spawner, Switchyard blockout and ready room. | Add pickups at the nine markers. |
+| `scenes/player.tscn`, `player.gd` | Host simulation, local replay, remote interpolation, boost and chase camera. F3 shows correction size and pending inputs. Life IDs isolate respawns. | Reuse host respawn for KOs in Phase 3. |
+| `assets/models/kart.glb` | Paintable Blender kart with four animated wheels. Rebuild from repo root with `blender -b --factory-startup -P tools/build_kart.py`. | Replace blockout scenery during the art pass. |
 
 Loopback tests do not establish internet latency, four-player throughput or frame rate under combat load.
 
@@ -260,7 +260,17 @@ Use the existing Godot 4.8 standard project and typed GDScript. Work one phase a
 
 **Phase 1 complete on loopback.** Two Godot 4.8 processes passed cancelled join, ready, loading, countdown, two shortened rounds, guest rematch voting and host exit back to the menu. The normal main scene also started without errors through Godot MCP. The results table shows zero KOs and deaths until Phase 3. LAN, four-player load and full-length matches remain untested.
 
-Basic host movement and driver-based cameras moved forward from Phase 2 to prevent late client transform updates reaching despawned capsules. Phase 2 still needs kart physics, prediction, reconciliation and snapshot interpolation.
+**Phase 2 checkpoint.** Godot 4.8 debug processes ran two 5-second driving rounds per profile. Each process checked one local driver and camera, the same kart crossing the deck and reaching the far wall, then a forced respawn and rematch. The host injected a previous-life input after reset and verified an empty queue and neutral control. Client and host landing samples were within 0.06 m. The kart was built in Blender background mode and its exported wheel nodes and materials were checked through live Blender MCP.
+
+| Local simulation | Datagrams dropped | Worst guest p95 position error at acknowledged input | Result |
+| --- | ---: | ---: | --- |
+| 2 players, no added delay | 0 / 848 | <0.001 m | Passed |
+| 4 players, 40 ± 5 ms each way, 1% configured loss | 45 / 3813 | 0.009 m | Passed |
+| 4 players, 75 ± 15 ms each way, 3% configured loss | 118 / 3809 | 0.018 m | Passed |
+
+From the repository root run `python tests/links.py "PATH_TO_GODOT_CONSOLE" typical`. Substitute `degraded` or `local --drivers 2` for the other profiles. Python 3 relays loopback datagrams with seeded delay and loss. Run `godot --headless --fixed-fps 60 tests/driving.tscn` for the deck, boost, wall and drift-release checks. F3 displays the current visual correction after replay. The table instead compares positions at matching command numbers before replay.
+
+These short headless tests exclude combat, device-to-device networking, real internet routes and release frame-time budgets. Repeat section 8 before release.
 
 To repeat the smoke test, run `godot --headless --max-fps 60 --path . tests/rooms.tscn -- host` and then the same command with `guest` in a second terminal. Use the local Godot console executable if it is not on PATH. Check for PASS in both logs and inspect stderr. Only the test scene shortens the countdown and match clock.
 
@@ -279,7 +289,7 @@ Use each brief with sections 2–6 as the acceptance specification. At every ste
 
 1. Open `E:\WORK\GAME\godotgame1\new-game-project\project.godot` in Godot `4.8.stable.official.6b1d9928d`. The local executable is `E:\WORK\installed\Godot_v4.8-stable_win64\Godot_v4.8-stable_win64.exe`. Other machines can open the repository's `project.godot` directly.
 2. In **Debug → Customize Run Instances**, enable two instances and press **F5**. Confirm **Thokocar** in both windows.
-3. Pick names and colors. Host in the first and join `127.0.0.1` in the second. Guest presses **Ready**, host presses **Start match**. After three seconds, use arrow keys to move. Escape opens leave confirmation. At results the guest votes before the host selects **Rematch**.
+3. Pick names and colors. Host in the first and join `127.0.0.1` in the second. Guest presses **Ready**, host presses **Start match**. After three seconds, use WASD or arrows to drive. Hold Shift or right mouse while turning above 10 m/s and release when charged. F3 toggles diagnostics. Escape opens leave confirmation. At results the guest votes before the host selects **Rematch**.
 4. Close the host. Check the client shows its menu and a disconnect message. Loopback checks plumbing only. Use a second device for LAN tests.
 
 ### Test matrix for the planned game

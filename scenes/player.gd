@@ -1,31 +1,325 @@
 extends CharacterBody3D
 
+const Yard := preload("res://scenes/switchyard.gd")
+const STEP := 1.0 / 60
 var driver_id: int
-var direction := Vector2.ZERO
-var last_input := 0
+var paint: Color
+var local: bool
+var speed := 0.0
+var charge := 0
+var boost := 0
+var on_pad := false
+var steer := 0.0
+var wheels: Array[Node3D] = []
+var sequence := 0
+var life := 0
+var predicted: Dictionary[int, Vector3] = {}
+signal prediction_error(meters: float)
+var ack := 0
+var queue: Dictionary[int, Vector3] = {}
+var history: Dictionary[int, Vector3] = {}
+var last_command := Vector3.ZERO
+var missed := 0
+var newest := -1
+var samples: Array[Dictionary] = []
+var playhead := 0.0
+var correction := Vector3.ZERO
+var correction_m := 0.0
+var snap_count := 0
+var round_number: int
+var pending_state := PackedVector3Array()
+var pending_ack := 0
+var readout: Label
+var diagnostics: Label
+
+@onready var model: Node3D = $Model
+@onready var chase: SpringArm3D = $Chase
+@onready var camera: Camera3D = $Chase/Camera3D
 
 
 func _ready() -> void:
-	$Camera3D.current = driver_id == multiplayer.get_unique_id()
+	round_number = GameState.round_id
+	local = driver_id == multiplayer.get_unique_id()
+	camera.current = local
+	if local:
+		var hud := CanvasLayer.new()
+		add_child(hud)
+		hud.layer = 0
+		readout = Label.new()
+		hud.add_child(readout)
+		readout.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+		readout.position += Vector2(24,-64)
+		readout.add_theme_font_size_override("font_size", 21)
+		readout.add_theme_constant_override("outline_size", 6)
+		readout.add_theme_color_override("font_outline_color", Color("102337"))
+		diagnostics = Label.new()
+		hud.add_child(diagnostics)
+		diagnostics.position = Vector2(24,24)
+		diagnostics.visible = false
+	if not local:
+		chase.set_physics_process(false)
+	chase.top_level = true
+	chase.global_position = position + Vector3.UP * 1.5
+	chase.rotation = Vector3(-0.23, rotation.y, 0)
+	GameState.input_received.connect(_enqueue)
+	GameState.snapshot_received.connect(_snapshot)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = paint
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if part.name in ["FrontL", "FrontR", "RearL", "RearR"]:
+			wheels.append(part)
+		var surface := part.get_active_material(0)
+		if surface and surface.resource_name == "Paint":
+			part.material_override = material
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if local and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3:
+		diagnostics.visible = not diagnostics.visible
+
+
+func _input_sample() -> Vector3:
+	if get_parent().get_parent().confirming:
+		return Vector3.ZERO
+	var left := Input.is_action_pressed("ui_left") or Input.is_physical_key_pressed(KEY_A)
+	var right := Input.is_action_pressed("ui_right") or Input.is_physical_key_pressed(KEY_D)
+	var gas := Input.is_action_pressed("ui_up") or Input.is_physical_key_pressed(KEY_W)
+	var brake := Input.is_action_pressed("ui_down") or Input.is_physical_key_pressed(KEY_S)
+	var drift := Input.is_key_pressed(KEY_SHIFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	return Vector3(int(right)-int(left), int(gas)-int(brake), int(drift))
 
 
 func _physics_process(delta: float) -> void:
-	if GameState.phase != GameState.Phase.ACTIVE:
+	if GameState.phase != GameState.Phase.ACTIVE or GameState.round_id != round_number:
 		return
-	if driver_id == multiplayer.get_unique_id():
-		var input := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
-		if multiplayer.is_server():
-			direction = input
-		elif Engine.get_physics_frames() % 2 == 0:
-			GameState.drive.rpc_id(1, GameState.round_id, input)
-	if not multiplayer.is_server():
+	if multiplayer.is_server():
+		_step(_input_sample() if local else _next_command())
+		_separate()
+		var tick := Engine.get_physics_frames()
+		if tick % 3 == 0:
+			GameState.snapshot.rpc(round_number, driver_id, life, tick, ack, _state())
+	elif local:
+		_reconcile()
+		sequence += 1
+		var command := _input_sample()
+		history[sequence] = command
+		history.erase(sequence - 120)
+		if sequence % 2 == 0:
+			var batch := PackedVector3Array()
+			for i in range(sequence - 3, sequence + 1):
+				batch.append(history.get(i, Vector3.ZERO))
+			GameState.drive.rpc_id(1, round_number, life, sequence, batch)
+		_step(command)
+		predicted[sequence] = position
+		predicted.erase(sequence - 120)
+	else:
+		_interpolate()
+	_visuals(delta)
+
+
+func _enqueue(id: int, generation: int, number: int, batch: PackedVector3Array) -> void:
+	if id != driver_id or generation != life or number <= ack or number > 12000:
 		return
-	if driver_id != 1 and Time.get_ticks_msec() - last_input > 150:
-		direction = Vector2.ZERO
-	velocity.x = direction.x * 5.0
-	velocity.z = direction.y * 5.0
-	if not is_on_floor():
-		velocity += get_gravity() * delta
+	if number > ack + 12:
+		queue.clear()
+		ack = number - 4
+	for i in 4:
+		var key := number - 3 + i
+		if key > ack and not queue.has(key):
+			queue[key] = batch[i]
+
+
+func _next_command() -> Vector3:
+	if queue.has(ack + 1):
+		ack += 1
+		last_command = queue[ack]
+		queue.erase(ack)
+		missed = 0
+	else:
+		missed += 1
+		if missed > 2 and not queue.is_empty():
+			ack = int(queue.keys().min()) - 1
+		if missed > 9:
+			last_command = Vector3.ZERO
+	return last_command
+
+
+func _step(command: Vector3) -> void:
+	steer = command.x
+	boost = maxi(0, boost - 1)
+	var grounded := is_on_floor()
+	var drifting := grounded and command.z > 0 and speed > 10 and absf(steer) >= 0.5
+	if drifting:
+		charge = mini(45, charge + 1)
+	else:
+		if charge == 45 and grounded and command.z == 0:
+			boost = maxi(boost, 39)
+		charge = 0
+	var touching := false
+	for center: Vector3 in Yard.PADS:
+		var offset := (position - center).abs()
+		if offset.y < 0.6 and offset.x <= (3 if center.x == 0 else 2) and offset.z <= (3 if center.z == 0 else 2):
+			touching = true
+	if touching and not on_pad:
+		boost = 72
+	on_pad = touching
+	var target := command.y * (22 if command.y > 0 else 10)
+	var rate := 7.0 if command.y == 0 else (28.0 if command.y * speed < 0 else 16.0)
+	if boost > 0 and command.y >= 0:
+		target = 31
+		rate = 48
+	speed = move_toward(speed, target, rate*STEP)
+	var yaw := lerpf(135,95,clampf((absf(speed)-8)/14,0,1)) * minf(absf(speed)/8,1)
+	rotation.y -= deg_to_rad(yaw)*steer*signf(speed)*STEP*(1.35 if drifting else 1.0)*(1.0 if grounded else 0.24)
+	var flat := Vector3(velocity.x,0,velocity.z)
+	flat = flat.lerp(-basis.z * speed, 0.12 if drifting else 0.55)
+	velocity = flat + Vector3.UP * (minf(0,velocity.y) - 18*STEP if grounded else velocity.y - 18*STEP)
 	move_and_slide()
-	position.x = clampf(position.x, -29.0, 29.0)
-	position.z = clampf(position.z, -29.0, 29.0)
+	if is_on_wall():
+		speed = velocity.dot(-basis.z)
+		charge = 0
+	if position.y < -5 and multiplayer.is_server():
+		respawn(Yard.SPAWNS[int(str(name))] + Vector3.UP)
+
+
+func respawn(point: Vector3) -> void:
+	if multiplayer.is_server():
+		_reset_life(life + 1, point, atan2(point.x, point.z) + 0.48)
+
+
+func _reset_life(generation: int, point: Vector3, yaw: float) -> void:
+	life = generation
+	position = point
+	rotation.y = yaw
+	velocity = Vector3.ZERO
+	speed = 0
+	charge = 0
+	boost = 0
+	steer = 0
+	on_pad = false
+	queue.clear()
+	history.clear()
+	predicted.clear()
+	samples.clear()
+	pending_state.clear()
+	sequence = 0
+	ack = 0
+	missed = 0
+	last_command = Vector3.ZERO
+	correction = Vector3.ZERO
+	correction_m = 0
+	model.transform = Transform3D.IDENTITY
+	chase.rotation.y = yaw
+	chase.global_position = point + Vector3.UP * 1.5
+
+
+func _separate() -> void:
+	for other: CharacterBody3D in get_parent().get_children():
+		if other == self:
+			continue
+		var offset := position - other.position
+		if offset.length_squared() < 4:
+			offset.y = 0
+			move_and_collide(offset.normalized() * (2 - offset.length()) * 0.35)
+
+
+# Keep the pose, velocity and motor timers together for replay.
+func _state() -> PackedVector3Array:
+	return PackedVector3Array([position, velocity, Vector3(rotation.y,speed,steer), Vector3(charge,boost,int(on_pad))])
+
+
+func _snapshot(id: int, generation: int, tick: int, confirmed: int, state: PackedVector3Array) -> void:
+	if id != driver_id or generation < life or tick <= newest or round_number != GameState.round_id:
+		return
+	if generation > life:
+		_reset_life(generation, state[0], state[2].x)
+		playhead = tick - 6
+	newest = tick
+	if local:
+		pending_state = state
+		pending_ack = confirmed
+	else:
+		samples.append({"tick": tick, "state": state})
+		if samples.size() > 12:
+			samples.pop_front()
+		if playhead < tick - 15:
+			playhead = tick - 6
+
+
+func _reconcile() -> void:
+	if pending_state.is_empty():
+		return
+	var old := position
+	if predicted.has(pending_ack):
+		prediction_error.emit(predicted[pending_ack].distance_to(pending_state[0]))
+	position = pending_state[0]
+	velocity = pending_state[1]
+	rotation.y = pending_state[2].x
+	speed = pending_state[2].y
+	charge = int(pending_state[3].x)
+	boost = int(pending_state[3].y)
+	on_pad = pending_state[3].z > 0
+	pending_state.clear()
+	for key: int in history.keys():
+		if key <= pending_ack:
+			history.erase(key)
+			predicted.erase(key)
+	if sequence - pending_ack <= 120:
+		for key: int in history:
+			_step(history[key])
+			predicted[key] = position
+	else:
+		history.clear()
+		correction = Vector3.ZERO
+	correction_m = old.distance_to(position)
+	if correction_m > 2:
+		snap_count += 1
+		correction = Vector3.ZERO
+	else:
+		correction += old - position
+
+
+func _interpolate() -> void:
+	if samples.is_empty():
+		return
+	playhead = minf(playhead + 1, newest + 6)
+	while samples.size() > 1 and samples[1].tick <= playhead:
+		samples.pop_front()
+	var a: PackedVector3Array = samples[0].state
+	var b: PackedVector3Array = samples[-1].state
+	var elapsed: float = playhead - samples[0].tick
+	if samples.size() > 1:
+		b = samples[1].state
+		var t := clampf(elapsed / float(samples[1].tick - samples[0].tick),0,1)
+		position = a[0].lerp(b[0],t)
+		rotation.y = lerp_angle(a[2].x,b[2].x,t)
+	else:
+		position = a[0] + a[1]*clampf(elapsed,0,6)*STEP
+		rotation.y = a[2].x
+	speed = a[2].y
+	steer = a[2].z
+
+
+func _visuals(delta: float) -> void:
+	correction = correction.lerp(Vector3.ZERO, 1-exp(-delta*14))
+	model.position = basis.inverse()*correction
+	model.rotation.z = lerp_angle(model.rotation.z, steer*speed*0.004,0.2)
+	if is_on_floor():
+		model.rotation.x = lerp_angle(model.rotation.x, asin(clampf(get_floor_normal().dot(basis.z),-1,1)),0.25)
+	for wheel in wheels:
+		wheel.rotation.x -= speed*delta/0.37
+		if wheel.name.begins_with("Front"):
+			wheel.rotation.y = -steer*0.48
+	if local:
+		var mode := "SHIFT   /   DRIFT"
+		if boost:
+			mode = "BOOST"
+		elif charge:
+			mode = "RELEASE!" if charge == 45 else "DRIFT   %d%%" % roundi(charge * 100.0 / 45)
+		readout.text = "%03d  KM/H     %s" % [roundi(absf(speed)*3.6),mode]
+		readout.modulate = Color("c5f34c") if boost or charge == 45 else Color.WHITE
+		if diagnostics.visible:
+			diagnostics.text = "%d FPS   /   correction %.2f m   /   snaps %d   /   pending %d" % [Engine.get_frames_per_second(), correction_m, snap_count, history.size()]
+		chase.global_position = model.global_position + Vector3.UP * 1.5
+		chase.rotation.y = lerp_angle(chase.rotation.y,rotation.y,1-exp(-delta*12))
+		camera.fov = lerpf(camera.fov,76 if boost > 0 else 68,0.12)
