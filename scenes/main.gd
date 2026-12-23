@@ -235,7 +235,7 @@ func _room() -> void:
 				elif id != 1 and GameState.roster.has(id) and GameState.roster[id].ready:
 					detail += " · Voted"
 				var badge := "—" if row.left else ("WIN" if rank == 1 else "#%d" % rank)
-				line.text = "%s  %s P%d  %s  ·  %s" % [badge, shape, slot + 1, row.name, detail]
+				line.text = "%s  %s P%d  %s\n       %s" % [badge, shape, slot + 1, row.name, detail]
 			else:
 				line.text = "%s %02d   %s%s   /   %s" % [shape, slot + 1, row.name, " (you)" if id == multiplayer.get_unique_id() else "", detail]
 			line.add_theme_color_override("font_color", GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
