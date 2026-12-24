@@ -19,11 +19,13 @@ var confirming := false
 var previous := Phase.MENU
 var options := false
 var garage := preload("res://scenes/garage.gd").new()
+var host_ip_label := Label.new()
 
 
 func _ready() -> void:
 	spawner.spawn_function = _make_player
 	GameState.changed.connect(_refresh)
+	Net.public_ip_changed.connect(_set_public_ip)
 	GameState.prepare.connect(_prepare)
 	GameState.departed.connect(_remove_player)
 	overlay.add_child(garage)
@@ -179,9 +181,14 @@ func _field_style(field: LineEdit) -> void:
 
 func _menu() -> void:
 	_profile()
-	var host := _button(panel, "Host room", GameState.connect_room.bind(true, ""), true)
+	var host := _button(panel, "Host room", _host_room, true)
 	host.custom_minimum_size.y = 56
 	host.add_theme_font_size_override("font_size",26)
+	host_ip_label.text = "HOST IP  %s  ·  UDP %d" % [Net.public_ip, Net.PORT]
+	host_ip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	host_ip_label.add_theme_font_size_override("font_size",14)
+	host_ip_label.add_theme_color_override("font_color",Color("b9d7ed"))
+	panel.add_child(host_ip_label)
 	_label("JOIN BY IP",14,Color("c9d7ed"))
 	var row := _row()
 	var ip := LineEdit.new()
@@ -197,6 +204,16 @@ func _menu() -> void:
 	_button(panel,"Settings",_settings)
 
 
+func _host_room() -> void:
+	GameState.connect_room(true, "")
+	GameState.message = "Share %s:%d with your friend" % [Net.public_ip, Net.PORT]
+
+
+func _set_public_ip(ip: String) -> void:
+	if is_instance_valid(host_ip_label):
+		host_ip_label.text = "HOST IP  %s  ·  UDP %d" % [ip, Net.PORT]
+
+
 func _join() -> void:
 	GameState.connect_room(false, address)
 
@@ -206,6 +223,9 @@ func _room() -> void:
 	var table := GameState.results if final else GameState.roster
 	var header := "Round %d   /   Results" % GameState.round_id if final else "Ready room   /   %d of %d" % [table.size(), Net.MAX_PLAYERS]
 	_label(header, 22)
+	if multiplayer.is_server():
+		var share := _label("Share IP  %s:%d" % [Net.public_ip, Net.PORT], 15, Color("b9d7ed"))
+		share.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var order: Array = table.keys()
 	order.sort_custom(func(a: int, b: int) -> bool:
 		var x: Dictionary = table[a]

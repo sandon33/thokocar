@@ -1,6 +1,7 @@
 extends Node
 
 signal closed(reason: String)
+signal public_ip_changed(ip: String)
 
 const PORT: int = 7654
 const MAX_PLAYERS: int = 6
@@ -11,13 +12,30 @@ var join_port: int = PORT
 var peer: ENetMultiplayerPeer
 var deadline: int = 0
 var pending: Dictionary[int, int] = {}
+var public_ip := "Detecting public IP…"
+var public_ip_request: HTTPRequest
 
 
 func _ready() -> void:
+	public_ip_request = HTTPRequest.new()
+	add_child(public_ip_request)
+	public_ip_request.request_completed.connect(_public_ip_completed)
+	public_ip_request.request("https://api.ipify.org")
 	multiplayer.connection_failed.connect(close.bind("Connection failed. Check the IP or room capacity."))
 	multiplayer.server_disconnected.connect(close.bind("Host disconnected."))
 	multiplayer.peer_connected.connect(_track)
 	multiplayer.peer_disconnected.connect(_forget)
+
+
+func _public_ip_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+		var candidate := body.get_string_from_utf8().strip_edges()
+		if candidate.is_valid_ip_address():
+			public_ip = candidate
+			public_ip_changed.emit(public_ip)
+			return
+	public_ip = "Unavailable — share your public IP"
+	public_ip_changed.emit(public_ip)
 
 
 func _track(id: int) -> void:

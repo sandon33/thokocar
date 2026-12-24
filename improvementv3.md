@@ -8,6 +8,10 @@
 
 ## Expanded Dock Six update
 
+### Internet host setup
+
+The host lobby now detects its public IPv4 address and displays `HOST IP:PORT` before and after hosting. The Windows helper [`tools/setup_windows_host.ps1`](tools/setup_windows_host.ps1) adds the UDP 7654 inbound firewall rule and prints the local address. Router port forwarding remains a manual step because routers differ and require the owner's credentials. The game reports the address to share, but it does not silently modify router settings.
+
 The current build uses **protocol 8**. Everyone joining a room needs the same update. The earlier V3 measurements below describe the pre-expansion arena.
 
 - The rooftop now measures 137.6 × 120 m, twice the previous area. Eight freight stacks stand outside the central court. Each of the two elevated 12 m wide roads has two 16 m approaches. The 15 pickups include four on the upper roads.
