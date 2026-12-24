@@ -1,10 +1,18 @@
 extends Control
 
-const INK := Color("0b1a2ef5")
-const LIME := Color("c5f34c")
+const Yard := preload("res://scenes/switchyard.gd")
+const INK := Color("07101de6")
+const LIME := Color("baff03")
 const CYAN := Color("60eaff")
 const LIGHT := Color("eefaff")
 const ALERT := Color("ff775a")
+var plate_style := StyleBoxFlat.new()
+var aiming := false
+var target_hit := false
+var path := PackedVector3Array()
+var anchor := Vector2.ZERO
+var pointer := Vector2.ZERO
+var pull := Vector2.ZERO
 var kart: CharacterBody3D
 var weapon := ""
 var ko_text := ""
@@ -24,23 +32,43 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 
 
-func _plate(pos: Vector2, width: float, height: float, tint: Color = INK) -> void:
-	var x := pos.x
-	var y := pos.y
-	draw_colored_polygon([pos,Vector2(x+width,y),Vector2(x+width,y+height-10),Vector2(x+width-10,y+height),Vector2(x,y+height)],tint)
+func _plate(pos: Vector2, width: float, height: float, tint: Color = INK, rim: Color = Color("70849b")) -> void:
+	var box := plate_style
+	box.bg_color = tint
+	box.set_corner_radius_all(10)
+	box.set_border_width_all(2)
+	box.border_color = rim
+	box.shadow_size = 4
+	box.shadow_color = Color("03081755")
+	draw_style_box(box,Rect2(pos,Vector2(width,height)))
+
+
+func _meter(at: Vector2, width: float, height: float, tint: Color) -> void:
+	if width <= 0:
+		return
+	draw_colored_polygon([at+Vector2(4,0),at+Vector2(width+4,0),at+Vector2(width,height),at+Vector2(0,height)],tint)
 
 
 func _text(at: Vector2, value: String, pixels: int, color: Color = LIGHT, width: float = -1) -> void:
-	draw_string(ThemeDB.fallback_font,at,value,HORIZONTAL_ALIGNMENT_LEFT,width,pixels,color)
+	var font := ThemeDB.fallback_font
+	if width > 0 and font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x > width:
+		var short := value
+		while not short.is_empty() and font.get_string_size(short+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x > width:
+			short = short.left(-1)
+		value = short+"…"
+	draw_string(font,at,value,HORIZONTAL_ALIGNMENT_LEFT,width,pixels,color)
 
 
 func _draw() -> void:
 	if not is_instance_valid(kart):
 		return
+	_draw_aim()
 	var left := Vector2(30,size.y-111)
 	var right := Vector2(size.x-350,left.y)
 	_plate(left,278,83)
-	_plate(right,320,83)
+	var ramming: bool = kart.shield.visible and kart.turbo_until >= 0 and GameState.ticks > kart.turbo_until
+	var accent := CYAN if kart.ammo or ramming else Color("ffbc14")
+	_plate(right,320,83,INK,accent)
 	var hp: int = kart.hp
 	var health := ALERT if hp <= 40 else LIME
 	# Non-flashing low-HP edge vignette for peripheral awareness without strobe discomfort.
@@ -70,20 +98,23 @@ func _draw() -> void:
 	_text(left+Vector2(18,31),"HULL   %03d" % hp,18,health)
 	_text(left+Vector2(151,31),"%03d KM/H" % roundi(absf(kart.speed)*3.6),18)
 	for i in 10:
-		draw_rect(Rect2(left+Vector2(18+i*24,45),Vector2(21,17)),Color("334a60"))
-		draw_rect(Rect2(left+Vector2(18+i*24,45),Vector2(21*clampf((hp-i*10)/10.0,0,1),17)),health)
+		_meter(left+Vector2(18+i*24,45),21,17,Color("334a60"))
+		_meter(left+Vector2(18+i*24,45),21*clampf((hp-i*10)/10.0,0,1),17,health)
 	var center := Vector2(size.x*0.5-117,size.y-98)
 	_plate(center,234,66)
 	var boosting: bool = kart.boost > 0 or (kart.turbo_until >= 0 and GameState.ticks > kart.turbo_until)
 	var title := "BOOST" if boosting else ("RELEASE" if kart.charge == 45 else "SHIFT    /    DRIFT")
 	draw_string(ThemeDB.fallback_font,center+Vector2(0,27),title,HORIZONTAL_ALIGNMENT_CENTER,234,16,CYAN)
 	for i in 9:
-		draw_rect(Rect2(center+Vector2(19+i*22,39),Vector2(18,9)),CYAN if boosting or kart.charge >= (i+1)*5 else Color("385063"))
+		_meter(center+Vector2(17+i*22,39),18,11,CYAN if boosting or kart.charge >= (i+1)*5 else Color("385063"))
 	_text(right+Vector2(76,32),weapon,19,LIME if kart.ammo else LIGHT)
-	_text(right+Vector2(76,61),"SPACE   /   FIRE" if kart.ammo else ("RAM INTO RIVALS" if kart.shield.visible and kart.turbo_until >= 0 and GameState.ticks > kart.turbo_until else "DRIVE THROUGH GOLD"),14,CYAN)
+	var hint := "SPACE   /   FIRE"
+	if kart.weapon in [0,3]:
+		hint = "RELEASE   /   FIRE" if aiming else "DRAG   /   SPACE"
+	_text(right+Vector2(76,61),hint if kart.ammo else ("RAM INTO RIVALS" if ramming else "DRIVE THROUGH GOLD"),14,accent)
 	var p := right+Vector2(38,41)
 	var color := Color("ffca59")
-	if not kart.ammo and not kart.shield.visible:
+	if not kart.ammo and not ramming:
 		draw_rect(Rect2(p-Vector2(17,17),Vector2(34,34)),color,false,4)
 		_text(p+Vector2(-8,8),"»",25,color)
 	else:
@@ -112,7 +143,10 @@ func _draw() -> void:
 		var rem: float = maxf(0.0, (GameState.ticks - (kart.turbo_until if is_turbo else kart.shield_until)) / 60.0)
 		var badge := "◆ TURBO SHIELD  %.1fs" % rem if is_turbo else "○ SPAWN IMMUNE  %.1fs" % rem
 		var tint := CYAN if is_turbo else Color("ffd264")
-		draw_string(ThemeDB.fallback_font,Vector2(0,size.y-136),badge,HORIZONTAL_ALIGNMENT_CENTER,size.x,22,tint)
+		var banner_width := 260.0
+		var edge := Vector2((size.x-banner_width)*0.5,size.y-151)
+		_plate(edge,banner_width,37,INK,tint)
+		draw_string(ThemeDB.fallback_font,edge+Vector2(0,25),badge,HORIZONTAL_ALIGNMENT_CENTER,banner_width,18,tint)
 	var origin := Vector2(30,65)
 	if expanded:
 		var total_h := 64 + standings.size() * 44
@@ -153,18 +187,33 @@ func _draw() -> void:
 			var row: Dictionary = entry.row
 			var base := origin+Vector2(0,i*35)
 			var shape: String = GameState.SLOT_SHAPES[clampi(row.slot, 0, GameState.SLOT_SHAPES.size() - 1)]
-			_plate(base,270,32)
+			var team: Color = GameState.PAINT[row.paint]
+			_plate(base,270,32,INK,team)
 			draw_rect(Rect2(base,Vector2(5,32)),GameState.PAINT[clampi(row.paint, 0, GameState.PAINT.size() - 1)])
 			_text(base+Vector2(14,23),"%d %s %s" % [entry.rank, shape, row.name],16,LIGHT,190)
-			_text(base+Vector2(209,23),"%d KO" % row.kos,16,LIME)
-	# Compact corner minimap above the bottom-left hull panel (Dock Six: 80 x 72 m).
+			_text(base+Vector2(209,23),"%d KO" % row.kos,16,team)
+	# Compact corner minimap above the bottom-left hull panel (Dock Six: 137.6 x 120 m).
 	if not expanded and not radar_karts.is_empty():
 		var map_size := Vector2(128, 115)
 		var map_pos := Vector2(30, left.y - map_size.y - 12)
 		_plate(map_pos, map_size.x, map_size.y, Color("081626d8"))
 		var map_center := map_pos + map_size * 0.5
-		var sx := (map_size.x - 16.0) / 80.0
-		var sz := (map_size.y - 16.0) / 72.0
+		var outline := PackedVector2Array()
+		for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+			var inset := Vector2(8,0) if corner.x != corner.y else Vector2(0,8)
+			outline.append(map_center+corner*(map_size*0.5-Vector2(8,8)-inset))
+			outline.append(map_center+corner*(map_size*0.5-Vector2(16,16)+inset))
+		outline.append(outline[0])
+		draw_polyline(outline,Color("879bb1"),1.5,true)
+		var sx := (map_size.x - 16.0) / (2*Yard.HALF_X)
+		var sz := (map_size.y - 16.0) / (2*Yard.HALF_Z)
+		for side: int in [-1,1]:
+			var road := map_center + Vector2(side*Yard.EXPRESS_X*sx,0)
+			draw_rect(Rect2(road-Vector2(6*sx,38*sz),Vector2(12*sx,76*sz)),Color("405369"))
+		for pad: Vector3 in Yard.PADS:
+			var arrow := map_center+Vector2(pad.x*sx,pad.z*sz)
+			var tip := Yard.pad_direction(pad).z*4
+			draw_colored_polygon([arrow+Vector2(-2,0),arrow+Vector2(2,0),arrow+Vector2(0,tip)],CYAN)
 		# Raised central deck (16 x 16 m)
 		draw_rect(Rect2(map_center - Vector2(8.0 * sx, 8.0 * sz), Vector2(16.0 * sx, 16.0 * sz)), Color("36526d"))
 		# Ready crates
@@ -184,3 +233,39 @@ func _draw() -> void:
 				draw_line(kp, tip, LIME, 2.5, true)
 			else:
 				draw_circle(kp, 3.5, k_info.color)
+
+func _draw_aim() -> void:
+	if path.is_empty() or kart.hp <= 0 or not kart.ammo or expanded:
+		return
+	var camera := get_viewport().get_camera_3d()
+	if not camera:
+		return
+	var tint := ALERT if target_hit else (Color("ffce53") if path.size()>1 else CYAN)
+	var inverse := get_global_transform_with_canvas().affine_inverse()
+	for i in path.size():
+		if camera.is_position_behind(path[i]):
+			continue
+		var p := inverse*camera.unproject_position(path[i])
+		if i < path.size()-1:
+			if i > 0:
+				draw_circle(p,4,INK,true,-1,true)
+				draw_circle(p,2.6,tint,true,-1,true)
+			continue
+		var radius := 15.0 if target_hit else 12.0
+		draw_arc(p,radius,0,TAU,36,INK,5,true)
+		draw_arc(p,radius,0,TAU,36,tint,2.4,true)
+		for dir: Vector2 in [Vector2.UP,Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT]:
+			draw_line(p+dir*(radius-4),p+dir*(radius+6),tint,2,true)
+		draw_circle(p,2.5,LIGHT)
+	if aiming:
+		var start := inverse*anchor
+		draw_line(start,inverse*pointer,Color("ffffffaa"),2,true)
+		draw_circle(inverse*pointer,5,tint)
+		draw_circle(start,6,tint,false,2,true)
+		var bar := Vector2(size.x/2-126,size.y-170)
+		_plate(bar,252,52,INK,tint)
+		var hint := "POWER  %d%%" % roundi(pull.y*100) if kart.weapon == 3 and pull.y > 0 else "PULL BACK TO AIM"
+		_text(bar+Vector2(12,23),hint,15,tint)
+		_text(bar+Vector2(154,23),"RMB cancel",14)
+		draw_rect(Rect2(bar+Vector2(12,33),Vector2(228,7)),Color("35495c"))
+		draw_rect(Rect2(bar+Vector2(12,33),Vector2(228*pull.y,7)),tint)

@@ -6,15 +6,21 @@ const ICE := Color("46f6ff")
 const WHITE := Color("fff7dc")
 const CORAL := Color("e66f59")
 const CYAN_DOOR := Color("2ea4be")
-# Dock Six: 80 x 72 m freight terminal (X: -40..+40, Z: -36..+36).
-const HALF_X := 40.0
-const HALF_Z := 36.0
+# Twice the previous 96 x 86 m footprint.
+const HALF_X := 68.8
+const HALF_Z := 60.0
+const EXPRESS_X := 48.0
+const EXPRESS_Y := 3.6
 const PADS := [
-	Vector3(-32, 0, -10),
-	Vector3(-32, 0, 10),
-	Vector3(32, 0, -10),
-	Vector3(32, 0, 10),
+	Vector3(-51, EXPRESS_Y, 0), Vector3(-45, EXPRESS_Y, 0),
+	Vector3(45, EXPRESS_Y, 0), Vector3(51, EXPRESS_Y, 0),
 ]
+
+
+static func pad_direction(pad: Vector3) -> Vector3:
+	return Vector3.FORWARD if absf(pad.x) > EXPRESS_X else Vector3.BACK
+
+
 # Six starts paired oppositely so 2 and 4 players stay symmetric.
 const SPAWNS := [
 	Vector3(-30, 0, -24), # Slot 1: Coral · circle
@@ -43,13 +49,17 @@ const CRATE_POINTS := [
 	Vector3(-20, 0, 24),
 	Vector3(-18, 0, 0),
 	Vector3(18, 0, 0),
+	Vector3(-48, EXPRESS_Y, 14), Vector3(48, EXPRESS_Y, -14),
+	Vector3(-48, EXPRESS_Y, -14), Vector3(48, EXPRESS_Y, 14),
+	Vector3(0, 0, 46), Vector3(0, 0, -46),
 ]
 const COVER_STACKS := [
-	Vector3(-20, 0, -10),
-	Vector3(-20, 0, 10),
-	Vector3(20, 0, -10),
-	Vector3(20, 0, 10),
+	Vector3(-34,0,-13), Vector3(-34,0,13),
+	Vector3(34,0,-13), Vector3(34,0,13),
+	Vector3(-23,0,-40), Vector3(23,0,-40),
+	Vector3(-23,0,40), Vector3(23,0,40),
 ]
+var fence := ShaderMaterial.new()
 var materials := {}
 var crane_trolley := Node3D.new()
 var tower_beacon_mat := StandardMaterial3D.new()
@@ -70,26 +80,37 @@ static func facing_yaw(point: Vector3) -> float:
 
 
 func _ready() -> void:
+	fence.shader = preload("res://scenes/fence.gdshader")
 	var world := WorldEnvironment.new()
+	world.name = "Rooftop"
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = Sky.new()
-	var sky := ProceduralSkyMaterial.new()
-	sky.sky_top_color = Color("368bea")
-	sky.sky_horizon_color = Color("ffe7c3")
+	var sky := ShaderMaterial.new()
+	sky.shader = preload("res://scenes/sunset.gdshader")
+	sky.set_shader_parameter("panorama",preload("res://assets/qwantani_sunset_puresky_2k.hdr"))
 	env.sky.sky_material = sky
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_white = 5.0
+	env.tonemap_exposure = 0.82
+	env.glow_enabled = not Preferences.low
+	env.glow_intensity = 0.38
+	env.ssao_enabled = not Preferences.low
+	env.ssao_radius = 1.1
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("d8ebff")
-	env.ambient_light_energy = 0.64
+	env.ambient_light_energy = 0.44
 	env.fog_enabled = true
-	env.fog_light_color = Color("a9c9e7")
-	env.fog_density = 0.0026
+	env.fog_light_color = Color("f5c5bb")
+	env.fog_density = 0.00085
+	env.fog_sky_affect = 0.0
 	world.environment = env
 	add_child(world)
-	# 80 x 72 m asphalt roadbed.
+	# Asphalt roadbed.
 	var road := _box(Vector3(0, -0.2, 0), Vector3(HALF_X * 2.0, 0.4, HALF_Z * 2.0), Color("52617a"), true)
 	var pavement := ShaderMaterial.new()
 	pavement.shader = preload("res://scenes/pavement.gdshader")
+	pavement.set_shader_parameter("bounds",Vector2(HALF_X,HALF_Z))
 	road.material_override = pavement
 	# Central loading bridge (16 x 16 m at +1.8 m).
 	_box(Vector3(0, 0.9, 0), Vector3(16, 1.8, 16), Color("d78044"), true)
@@ -109,39 +130,63 @@ func _ready() -> void:
 				stripe.rotate_object_local(Vector3.UP, -side * 0.32)
 		for side in [-1, 1]:
 			_box(ramp + right * side * 3.72 + normal * 0.01, Vector3(0.25, 0.02, 8.1), WHITE, false, yaw, slope)
+	for x: float in [-EXPRESS_X, EXPRESS_X]:
+		_side_road(x)
 	# Perimeter bumper walls (rounded corners for smooth sliding).
-	_box(Vector3(0, 1.75, -HALF_Z), Vector3(68, 3.5, 1), INK, true, 0)
-	_box(Vector3(0, 1.75, HALF_Z), Vector3(68, 3.5, 1), INK, true, 0)
-	_box(Vector3(-HALF_X, 1.75, 0), Vector3(60, 3.5, 1), INK, true, PI / 2.0)
-	_box(Vector3(HALF_X, 1.75, 0), Vector3(60, 3.5, 1), INK, true, PI / 2.0)
+	_box(Vector3(0, 1.75, -HALF_Z), Vector3(2*HALF_X-12, 3.5, 1), INK, true, 0)
+	_box(Vector3(0, 1.75, HALF_Z), Vector3(2*HALF_X-12, 3.5, 1), INK, true, 0)
+	_box(Vector3(-HALF_X, 1.75, 0), Vector3(2*HALF_Z-12, 3.5, 1), INK, true, PI / 2.0)
+	_box(Vector3(HALF_X, 1.75, 0), Vector3(2*HALF_Z-12, 3.5, 1), INK, true, PI / 2.0)
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			var corner_pos := Vector3(sx * 37.0, 1.75, sz * 33.0)
+			var corner_pos := Vector3(sx * (HALF_X-3), 1.75, sz * (HALF_Z-3))
 			var corner_yaw := atan2(sx, sz)
 			_box(corner_pos, Vector3(8.8, 3.5, 1), INK, true, corner_yaw)
-			_box(corner_pos - Vector3(sx, 0, sz) * 0.38 - Vector3.UP * 0.25, Vector3(8.4, 0.4, 0.2), SUN, false, corner_yaw)
 	# Hazard stripes along north/south walls.
 	for sz in [-1.0, 1.0]:
-		for x in range(-32, 33, 4):
-			_box(Vector3(x, 1.65, sz * (HALF_Z - 0.54)), Vector3(3.9, 0.54, 0.1), WHITE if x % 8 else SUN)
-			_box(Vector3(x, 0.012, sz * 24.0), Vector3(2, 0.02, 0.14), WHITE)
-	# Hazard stripes along east/west walls.
-	for sx in [-1.0, 1.0]:
-		for z in range(-28, 29, 4):
-			_box(Vector3(sx * (HALF_X - 0.54), 1.65, z), Vector3(0.1, 0.54, 3.9), WHITE if z % 8 else SUN)
-	# Distant skyline blocks outside the playfield.
+		for x in range(-60, 61, 4):
+			_box(Vector3(x, 0.012, sz * 48.0), Vector3(2, 0.02, 0.14), WHITE)
+	# Two staggered rings leave a break in the skyline towards the sun.
+	var facade := ShaderMaterial.new()
+	facade.shader = preload("res://scenes/towers.gdshader")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 613
 	for i in 4:
 		var yaw := i * PI / 2.0
 		var forward := Vector3.BACK.rotated(Vector3.UP, yaw)
 		var right := Vector3.RIGHT.rotated(Vector3.UP, yaw)
-		var dist := 56.0 if i % 2 == 0 else 58.0
-		for x in range(-32, 33, 8):
-			var h := 5.0 + posmod(x * 5 + i * 7, 12)
-			var block := forward * dist + right * x * 1.4
-			_box(block + Vector3.UP * h / 2, Vector3(7, h, 7), [Color("7b9bb8"), Color("5f829f"), Color("adbdcd")][posmod(x + i, 3)], false, yaw)
-			_box(block + Vector3.UP * h, Vector3(7.15, 0.5, 7.15), INK, false, yaw)
-			_box(block - forward * 3.53 + Vector3.UP * (h - 1.25), Vector3(5.8, 0.75, 0.1), Color("354e67"), false, yaw)
-	# Staggered freight container stacks at (+/-20, +/-10).
+		for layer in 2:
+			var dist := HALF_X + 16.0 + layer * 42.0
+			for j in range(-6,7):
+				var block := forward * (dist+rng.randf_range(-4,5)) + right * j * dist/6.5
+				var height := rng.randf_range(2,13) + layer*rng.randf_range(4,19)
+				if layer == 0 and abs(j) == 3:
+					height += 7.0
+				if block.normalized().dot(Vector3(0.93,0,0.37)) > 0.975:
+					height *= 0.3
+				var width := rng.randf_range(6,9) + layer*4
+				var tower := _box(block + Vector3.UP*(height*0.5-4),Vector3(width,height+8,width),INK)
+				tower.material_override = facade
+				tower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if layer == 0:
+					_box(block+Vector3.UP*height,Vector3(width+0.2,0.32,width+0.2),INK)
+					_box(block+Vector3.UP*(height+0.6),Vector3(width*0.55,1.2,3),Color("545667"))
+					if j % 3 == 0:
+						_box(block+Vector3.UP*(height+2),Vector3(0.13,4,0.13),INK)
+					if j % 2 == 0 and height > 6.0:
+						var roof := block + Vector3.UP * height
+						var cap := _box(roof+Vector3.UP*1.6,Vector3(width*.72,3.2,width*.7),INK)
+						cap.material_override = facade
+						_box(roof+Vector3.UP*3.3,Vector3(width*.76,.24,width*.74),INK)
+						for side: int in [-1,1]:
+							_box(roof+right*side*width*.22+Vector3.UP*3.9,Vector3(.85,1.2,.85),Color("545d69"))
+					if i == 3 and abs(j) <= 4:
+						var front := block-forward*(width*.5+.38)
+						for level in range(2,int(height),4):
+							_box(front+Vector3.UP*level,Vector3(3,.2,1.1),INK,false,yaw)
+							_box(front+Vector3.UP*(level+.55),Vector3(3,.1,.12),INK,false,yaw)
+							_box(front+right+Vector3.UP*(level+.25),Vector3(.12,.55,.12),INK)
+	# Keep freight clear of the central deck and ramp entrances.
 	for i in COVER_STACKS.size():
 		var cover: Vector3 = COVER_STACKS[i]
 		var east := cover.x > 0
@@ -183,12 +228,15 @@ func _ready() -> void:
 	# Four tangential boost strips in the east/west outer lanes (aligned along Z).
 	var boost_mat := StandardMaterial3D.new()
 	boost_mat.albedo_color = ICE
+	boost_mat.emission_enabled = true
+	boost_mat.emission = Color("29bfff")
+	boost_mat.emission_energy_multiplier = 2.1
 	boost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for pad: Vector3 in PADS:
 		_box(pad + Vector3.UP * 0.02, Vector3(4, 0.03, 6), INK)
 		for z in [-2, 0, 2]:
 			for side in [-1, 1]:
-				var chevron := _box(pad + Vector3(side * 0.8, 0.05, z), Vector3(1.95, 0.04, 0.6), ICE, false, side * 0.55)
+				var chevron := _box(pad + Vector3(side * 0.8, 0.05, z), Vector3(1.95, 0.04, 0.6), ICE, false, side * pad_direction(pad).z * 0.55)
 				chevron.material_override = boost_mat
 	# Markers for crates and starts.
 	for point: Vector3 in CRATE_POINTS:
@@ -197,9 +245,13 @@ func _ready() -> void:
 		_marker(point, "Starts")
 	# Crane silhouette on the north skyline with animated suspended cargo trolley.
 	for x in [-18, 18]:
-		_box(Vector3(x, 8, -41), Vector3(1.7, 16, 2), SUN)
-	_box(Vector3(0, 16, -41), Vector3(51, 2, 2), SUN)
-	crane_trolley.position = Vector3(6, 0, -41)
+		_box(Vector3(x, 8, -HALF_Z-5), Vector3(1.7, 16, 2), SUN)
+	for y: float in [15.0,17.0]:
+		_box(Vector3(0,y,-HALF_Z-5),Vector3(51,0.26,1.5),SUN)
+	for i in 24:
+		var beam := _box(Vector3((i-11.5)*2.1,16,-HALF_Z-5),Vector3(0.22,2.9,0.55),SUN)
+		beam.rotation.z = 0.81 if i%2 else -0.81
+	crane_trolley.position = Vector3(6, 0, -HALF_Z-5)
 	add_child(crane_trolley)
 	var cable := _box(Vector3(0, 12, 0), Vector3(0.2, 7, 0.2), INK)
 	cable.reparent(crane_trolley, false)
@@ -210,14 +262,31 @@ func _ready() -> void:
 	var crane_sign := _sign("THOKOCAR", Vector3(0, 8, 1.55), 0, 0.014)
 	crane_sign.reparent(crane_trolley, false)
 	crane_sign.position = Vector3(0, 8, 1.55)
-	_box(Vector3(0, 4.4, -36), Vector3(16, 2.8, 0.6), INK)
-	_sign("DOCK SIX  /  SY", Vector3(0, 4.4, -35.63), 0, 0.019)
+	_box(Vector3(0, 4.4, -HALF_Z), Vector3(16, 2.8, 0.6), INK)
+	_sign("DOCK SIX", Vector3(0, 4.4, -HALF_Z+0.37), 0, 0.019)
 	for x in [-8, 8]:
-		_box(Vector3(x, 4.4, -36), Vector3(0.4, 2.8, 0.64), SUN)
+		_box(Vector3(x, 4.4, -HALF_Z), Vector3(0.4, 2.8, 0.64), SUN)
 	# Striped water tower beyond the south wall + blinking aviation beacon.
 	for x in [-3, 3]:
-		for z in [40, 46]:
+		for z in [HALF_Z+4, HALF_Z+10]:
 			_box(Vector3(x, 6, z), Vector3(0.6, 12, 0.6), INK)
+	# Brace the tank on all four sides, clear of the arena collision walls.
+	var tower_base := Vector3(0,0,HALF_Z+7)
+	for side in 4:
+		var yaw := side*PI/2.0
+		var outward := Vector3.BACK.rotated(Vector3.UP,yaw)
+		for level in 2:
+			var mid := tower_base + outward*3 + Vector3.UP*(3+6*level)
+			var brace := _box(mid,Vector3(.24,8.48,.24),INK,false,yaw)
+			brace.rotate_object_local(Vector3.FORWARD,PI/4 if level == 0 else -PI/4)
+		_box(tower_base+outward*3+Vector3.UP*6,Vector3(6.2,.28,.28),INK,false,yaw)
+	# Raised service catwalk and handrail.
+	for i in 16:
+		var angle := i*TAU/16
+		var radial := Vector3.BACK.rotated(Vector3.UP,angle)
+		_box(tower_base+radial*5.3+Vector3.UP*11.45,Vector3(2.2,.2,1.1),INK,false,angle)
+		_box(tower_base+radial*5.75+Vector3.UP*12.4,Vector3(2.32,.09,.09),SUN,false,angle)
+		_box(tower_base+radial*5.75+Vector3.UP*11.95,Vector3(.09,.95,.09),SUN)
 	for i in 5:
 		var tank := CylinderMesh.new()
 		tank.top_radius = 5.0
@@ -226,8 +295,17 @@ func _ready() -> void:
 		tank.material = materials[WHITE if i % 2 else INK]
 		var band := MeshInstance3D.new()
 		band.mesh = tank
-		band.position = Vector3(0, 12 + i * 1.2, 43)
+		band.position = Vector3(0, 12 + i * 1.2, HALF_Z+7)
 		add_child(band)
+	var roof := MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.bottom_radius = 5.2
+	cone.top_radius = .46
+	cone.height = 1.2
+	cone.material = materials[INK]
+	roof.mesh = cone
+	roof.position = tower_base+Vector3.UP*18
+	add_child(roof)
 	var beacon := MeshInstance3D.new()
 	var b_sphere := SphereMesh.new()
 	b_sphere.radius = 0.55
@@ -236,13 +314,11 @@ func _ready() -> void:
 	tower_beacon_mat.albedo_color = Color("ff3b3b")
 	b_sphere.material = tower_beacon_mat
 	beacon.mesh = b_sphere
-	beacon.position = Vector3(0, 18.8, 43)
+	beacon.position = Vector3(0, 18.8, HALF_Z+7)
 	add_child(beacon)
-	for i in 9:
-		_box(Vector3(-20 + 5 * i, 16, -39.95), Vector3(2.5, 1.5, 0.15), INK)
 	for x in [-18, 18]:
 		for h in range(4, 15, 3):
-			_box(Vector3(x, h, -41), Vector3(1.78, 0.6, 2.08), WHITE)
+			_box(Vector3(x, h, -HALF_Z-5), Vector3(1.78, 0.6, 2.08), WHITE)
 
 
 func _process(delta: float) -> void:
@@ -286,6 +362,8 @@ func _box(point: Vector3, size: Vector3, color: Color, solid: bool = false, yaw:
 	mesh.material = materials[color]
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
+	if solid and size.y == 3.5 and size.z == 1:
+		visual.material_override = fence
 	visual.position = point
 	visual.rotation = Vector3(pitch, yaw, 0)
 	add_child(visual)
@@ -299,3 +377,61 @@ func _box(point: Vector3, size: Vector3, color: Color, solid: bool = false, yaw:
 		body.add_child(collision)
 		add_child(body)
 	return visual
+
+
+
+# Each two-lane road has a level 44 m crest and a 16 m approach at either end.
+func _lane_arrows(center: Vector3, slope: float) -> void:
+	var normal := Vector3.UP.rotated(Vector3.RIGHT,slope)
+	for lane: float in [-3,3]:
+		var direction := pad_direction(center+Vector3.RIGHT*lane)
+		for arm: float in [-1,1]:
+			var stripe := _box(center+Vector3.RIGHT*(lane+arm*0.7)+normal*0.032,
+				Vector3(1.78,0.025,0.32),ICE,false,0,slope)
+			stripe.rotate_object_local(Vector3.UP,arm*direction.z*0.56)
+
+
+func _side_road(x: float) -> void:
+	var crest := Vector3(x,EXPRESS_Y,0)
+	_box(crest-Vector3.UP*EXPRESS_Y/2,Vector3(12,EXPRESS_Y,44),Color("394861"),true)
+	for i in range(-20,21,4):
+		_box(crest+Vector3(0,0.014,i),Vector3(0.16,0.02,2.2),WHITE)
+	for z: float in [-18,18]:
+		_lane_arrows(crest+Vector3.BACK*z,0)
+	for edge: float in [-5.65,5.65]:
+		_box(crest+Vector3(edge,0.018,0),Vector3(0.24,0.03,44),SUN)
+		_box(crest+Vector3(edge*1.064,-0.52,0),Vector3(0.05,0.28,44),ICE)
+	for end: float in [-1,1]:
+		var slope := end*atan(EXPRESS_Y/16.0)
+		var normal := Vector3.UP.rotated(Vector3.RIGHT,slope)
+		var center := Vector3(x,EXPRESS_Y/2,end*30)
+		var length := Vector2(16,EXPRESS_Y).length()
+		for along: float in [-4.0,0.0,4.0]:
+			_lane_arrows(center+Vector3.BACK.rotated(Vector3.RIGHT,slope)*along,slope)
+		# Fill the underside so karts cannot enter the wedge from the side.
+		var body := StaticBody3D.new()
+		var collider := CollisionShape3D.new()
+		var shape := ConvexPolygonShape3D.new()
+		var points := PackedVector3Array()
+		for dx: float in [-6,6]:
+			points.append(Vector3(dx,0,0))
+			points.append(Vector3(dx,EXPRESS_Y,0))
+			points.append(Vector3(dx,0,end*16))
+		shape.points = points
+		collider.shape = shape
+		body.position = Vector3(x,0,end*22)
+		body.add_child(collider)
+		add_child(body)
+		_box(center-normal*0.12,Vector3(12,0.24,length),Color("515f70"),false,0,slope)
+		for dx: float in [-5.65,0,5.65]:
+			_box(center+Vector3.RIGHT*dx+normal*0.02,Vector3(0.23,0.026,length),SUN if dx != 0 else WHITE,false,0,slope)
+		for side: float in [-1,1]:
+			var face := MeshInstance3D.new()
+			var triangle := ImmediateMesh.new()
+			triangle.surface_begin(Mesh.PRIMITIVE_TRIANGLES,materials[Color("394861")])
+			for index in ([0,1,2] if side*end < 0 else [0,2,1]):
+				triangle.surface_add_vertex(points[index+(3 if side > 0 else 0)])
+			triangle.surface_end()
+			face.mesh = triangle
+			face.position = body.position
+			add_child(face)

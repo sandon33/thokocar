@@ -2,12 +2,13 @@ extends Node3D
 
 const PLAYER: PackedScene = preload("res://scenes/player.tscn")
 const Phase = GameState.Phase
-const LIME := Color("c5f34c")
-const INK := Color("102337")
+const LIME := Color("c6ff08")
+const INK := Color("0a1424")
 
 @onready var spawner: MultiplayerSpawner = $MultiplayerSpawner
 @onready var players: Node3D = $Players
 @onready var overlay: CanvasLayer = $Overlay
+var dimmer := ColorRect.new()
 var screen := CenterContainer.new()
 var panel := VBoxContainer.new()
 var clock := Label.new()
@@ -26,19 +27,24 @@ func _ready() -> void:
 	GameState.prepare.connect(_prepare)
 	GameState.departed.connect(_remove_player)
 	overlay.add_child(garage)
+	overlay.add_child(dimmer)
+	dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dimmer.color = Color("030915a8")
 	overlay.add_child(screen)
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.anchor_left = 0.54
-	screen.visibility_changed.connect(func() -> void: garage.visible = screen.visible)
+	screen.offset_top = 54
 	var card := PanelContainer.new()
 	var surround := _style(INK, 28)
-	surround.border_color = Color("27465d")
+	surround.border_color = Color("526983")
+	surround.shadow_size = 16
+	surround.shadow_color = Color("01061488")
 	surround.set_border_width_all(2)
 	card.add_theme_stylebox_override("panel", surround)
 	screen.add_child(card)
 	card.add_child(panel)
 	panel.custom_minimum_size.x = 464
-	panel.add_theme_constant_override("separation", 13)
+	panel.add_theme_constant_override("separation", 11)
 	for label: Label in [clock, banner]:
 		overlay.add_child(label)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -48,6 +54,15 @@ func _ready() -> void:
 	clock.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	clock.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	clock.position.y = 20
+	clock.custom_minimum_size.x = 170
+	clock.add_theme_font_override("font",garage.logo)
+	clock.draw.connect(func() -> void:
+		for side: int in [-1,1]:
+			for i in 8:
+				var row := floori(i/4.0)
+				var x := clock.size.x*0.5+side*(108+i%4*16-row*8)
+				clock.draw_rect(Rect2(x-8,10+row*16,16,16), Color("e4f6ffdd") if (row+i)%2 else Color("0a162abb"))
+	)
 	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	banner.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -58,6 +73,8 @@ func _ready() -> void:
 func _style(color: Color, padding: int = 8) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
+	style.set_border_width_all(1)
+	style.border_color = color.lightened(0.24)
 	style.set_corner_radius_all(10)
 	style.set_content_margin_all(padding)
 	return style
@@ -89,7 +106,10 @@ func _button(parent: Control, caption: String, action: Callable, primary: bool =
 	focus.set_border_width_all(3)
 	focus.border_color = Color("68eaff")
 	button.add_theme_stylebox_override("focus",focus)
-	var base := LIME if primary else Color("25455f")
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if primary:
+		button.add_theme_font_override("font",garage.logo)
+	var base := LIME if primary else Color("203147")
 	button.add_theme_stylebox_override("normal", _style(base))
 	button.add_theme_stylebox_override("hover", _style(base.lightened(0.2)))
 	button.add_theme_stylebox_override("pressed", _style(base.darkened(0.15)))
@@ -102,7 +122,7 @@ func _button(parent: Control, caption: String, action: Callable, primary: bool =
 
 
 func _profile() -> void:
-	_label("DRIVER NAME",14,Color("9bc2d6"))
+	_label("DRIVER NAME",14,Color("c9d7ed"))
 	var field := LineEdit.new()
 	field.text = GameState.driver_name
 	field.placeholder_text = "Driver name"
@@ -111,7 +131,7 @@ func _profile() -> void:
 	field.text_changed.connect(func(value: String) -> void: GameState.driver_name = value)
 	panel.add_child(field)
 	_field_style(field)
-	_label("KART PAINT",14,Color("9bc2d6"))
+	_label("KART PAINT",14,Color("c9d7ed"))
 	var colors := GridContainer.new()
 	colors.columns = 3
 	colors.add_theme_constant_override("h_separation", 8)
@@ -130,14 +150,28 @@ func _paint(index: int, colors: GridContainer) -> void:
 		button.text = button.text.trim_prefix("✓ ")
 		if button.get_index() == GameState.paint:
 			button.text = "✓ " + button.text
-		var tone: Color = GameState.PAINT[button.get_index()]
-		button.add_theme_stylebox_override("normal",_style(tone if button.get_index() == GameState.paint else tone.darkened(0.76)))
-		button.add_theme_color_override("font_color", INK if button.get_index() == GameState.paint else tone)
-		button.add_theme_color_override("font_focus_color", INK if button.get_index() == GameState.paint else tone)
+		var tone := Color(["e93842","0061cd","bc7a00","008469","8534c6","d52380"][button.get_index()])
+		for state: String in ["normal","hover","pressed"]:
+			var style := _style(tone.lightened(0.1) if state == "hover" else (tone.darkened(0.22) if state == "pressed" else tone))
+			style.border_width_top = 2
+			style.shadow_size = 3
+			style.shadow_offset.y = 2
+			style.shadow_color = Color("010815aa")
+			if button.get_index() == GameState.paint:
+				style.set_border_width_all(3)
+				style.border_color = LIME
+			button.add_theme_stylebox_override(state,style)
+		button.add_theme_color_override("font_color",Color.WHITE)
 
 
 func _field_style(field: LineEdit) -> void:
-	field.add_theme_stylebox_override("normal",_style(Color("091727"),12))
+	var style := _style(Color("060e1a"),12)
+	style.border_color = Color("607797")
+	style.border_width_left = 3
+	field.add_theme_stylebox_override("normal",style)
+	var active := style.duplicate() as StyleBoxFlat
+	active.border_color = LIME
+	field.add_theme_stylebox_override("focus",active)
 	field.add_theme_color_override("font_placeholder_color",Color("85a7bf"))
 	field.add_theme_color_override("caret_color",LIME)
 	field.add_theme_font_size_override("font_size",17)
@@ -145,8 +179,10 @@ func _field_style(field: LineEdit) -> void:
 
 func _menu() -> void:
 	_profile()
-	_button(panel, "Host room", GameState.connect_room.bind(true, ""), true)
-	_label("JOIN BY IP",14,Color("9bc2d6"))
+	var host := _button(panel, "Host room", GameState.connect_room.bind(true, ""), true)
+	host.custom_minimum_size.y = 56
+	host.add_theme_font_size_override("font_size",26)
+	_label("JOIN BY IP",14,Color("c9d7ed"))
 	var row := _row()
 	var ip := LineEdit.new()
 	ip.text = address
@@ -157,7 +193,7 @@ func _menu() -> void:
 	ip.text_submitted.connect(func(value: String) -> void: GameState.connect_room(false, value))
 	row.add_child(ip)
 	_field_style(ip)
-	_button(row, "Join room", _join)
+	_button(row, "Join room", _join,true)
 	_button(panel,"Settings",_settings)
 
 
@@ -315,16 +351,32 @@ func _refresh() -> void:
 		panel.remove_child(child)
 		child.queue_free()
 	screen.visible = confirming or phase not in [Phase.ACTIVE, Phase.COUNTDOWN]
+	dimmer.visible = confirming and phase in [Phase.ACTIVE,Phase.COUNTDOWN]
+	garage.visible = screen.visible and not dimmer.visible
+	screen.anchor_left = 0.0 if dimmer.visible else 0.54
 	clock.visible = not screen.visible
 	banner.visible = clock.visible
 	if not screen.visible:
 		return
+	garage.section = "GARAGE"
+	if options:
+		garage.section = "SETTINGS"
+	elif confirming:
+		garage.section = "LEAVE"
+	elif not editing:
+		match phase:
+			Phase.LOBBY:
+				garage.section = "LOBBY"
+			Phase.RESULTS:
+				garage.section = "RESULTS"
+			Phase.CONNECTING, Phase.LOADING:
+				garage.section = "LOADING"
 	_focus_first.call_deferred()
 	if options:
 		_options_panel()
 		return
 	if confirming:
-		_label("Pit stop",30,LIME)
+		_label("Match continues" if dimmer.visible else "Pit stop",30,LIME)
 		_label("Close the room for everyone?" if multiplayer.is_server() else "Leave this match?")
 		_button(panel, "Stay", _resume, true)
 		_button(panel,"Settings",_settings)
@@ -332,7 +384,13 @@ func _refresh() -> void:
 		return
 	match phase:
 		Phase.MENU:
-			_label("Driver garage",32,Color("fff9e9"))
+			var heading := _label("Driver garage",32)
+			heading.add_theme_font_override("font",garage.logo)
+			heading.draw.connect(func() -> void:
+				for i in 2:
+					var x := heading.size.x-42+i*22
+					heading.draw_line(Vector2(x,4),Vector2(x-23,40),LIME,13,true)
+			)
 			_menu()
 		Phase.CONNECTING:
 			_label("Connecting to " + address)
@@ -399,12 +457,23 @@ func _options_panel() -> void:
 		Preferences.low = value
 		Preferences.apply())
 	panel.add_child(quality)
-	_label("WASD / arrows     Drive\nShift / right click     Drift\nSpace / left click     Use weapon\nTab     Standings        Esc     Menu",17,Color("aad4e6"))
+	_label("WASD / arrows     Drive\nShift / right click     Drift\nSpace / click     Quick fire\nDrag back and release     Cannon / rocket\nTab     Standings        Esc     Menu",17,Color("aad4e6"))
 	_button(panel,"Done",_close_settings,true)
+
+
+func _apply_antialiasing() -> void:
+	var quality := Viewport.MSAA_DISABLED if Preferences.low else Viewport.MSAA_4X
+	if get_viewport().msaa_3d != quality:
+		get_viewport().msaa_3d = quality
 
 
 func _process(_delta: float) -> void:
 	$DirectionalLight3D.shadow_enabled = not Preferences.low
+	var env: Environment = $Switchyard/Rooftop.environment
+	if env.glow_enabled == Preferences.low:
+		env.glow_enabled = not Preferences.low
+		env.ssao_enabled = not Preferences.low
+	_apply_antialiasing()
 	if not clock.visible:
 		return
 	var seconds := ceili(GameState.ticks / 60.0)

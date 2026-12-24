@@ -3,6 +3,9 @@ extends Node
 const RATE := 22050
 var music: AudioStreamPlayer
 var motor: AudioStreamPlayer
+var tires: AudioStreamPlayer
+var world_voices: Array[AudioStreamPlayer3D] = []
+var world_cursor := 0
 var voices: Array[AudioStreamPlayer] = []
 var samples := {}
 var enabled := false
@@ -22,6 +25,10 @@ func _ready() -> void:
 	for bus in ["Music","Effects"]:
 		AudioServer.add_bus()
 		AudioServer.set_bus_name(AudioServer.bus_count-1,bus)
+	# A group of nearby explosions can sum above full scale before the master mix.
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -3.0
+	AudioServer.add_bus_effect(AudioServer.get_bus_index("Effects"),limiter)
 	Preferences.apply()
 	music = AudioStreamPlayer.new()
 	motor = AudioStreamPlayer.new()
@@ -33,13 +40,28 @@ func _ready() -> void:
 	music.play()
 	add_child(motor)
 	motor.bus = "Effects"
-	motor.stream = _synth(1.0,56,56,0.0,true)
+	motor.stream = preload("res://audio/engine.ogg")
+	motor.volume_db = -24
+	tires = AudioStreamPlayer.new()
+	add_child(tires)
+	tires.bus = "Effects"
+	tires.stream = preload("res://audio/skid.ogg")
+	tires.volume_db = -60
+	for i in 10:
+		var emitter := AudioStreamPlayer3D.new()
+		add_child(emitter)
+		emitter.bus = "Effects"
+		emitter.unit_size = 6
+		emitter.max_db = -5.0
+		emitter.max_distance = 58
+		world_voices.append(emitter)
 	for i in 12:
 		var voice := AudioStreamPlayer.new()
 		add_child(voice)
 		voice.bus = "Effects"
 		voices.append(voice)
 	samples = {
+		"bumper":preload("res://audio/impact.ogg"),
 		"click":_synth(0.07,950,520), "count":_synth(0.18,493,493),
 		"go":_synth(0.36,988,1230), "pickup":_synth(0.22,620,1570),
 		"boost":_synth(0.48,140,720,0.28), "rocket":_synth(0.36,340,65,0.45),
@@ -106,15 +128,19 @@ func _synth(seconds: float, start: float, finish: float, noise: float = 0, loop:
 func cue(key: String, gain: float = -10.0, point: Vector3 = Vector3.INF) -> void:
 	if not enabled:
 		return
-	var pan_gain := 0.0
 	if point.is_finite():
-		var camera := get_viewport().get_camera_3d()
-		if camera:
-			pan_gain = -minf(camera.global_position.distance_to(point)*0.55,32)
+		var emitter := world_voices[world_cursor]
+		world_cursor = (world_cursor+1) % world_voices.size()
+		emitter.stop()
+		emitter.global_position = point
+		emitter.stream = samples[key]
+		emitter.volume_db = gain
+		emitter.play()
+		return
 	var voice := voices[cursor]
 	cursor = (cursor+1)%voices.size()
 	voice.stream = samples[key]
-	voice.volume_db = gain + pan_gain
+	voice.volume_db = gain
 	voice.play()
 
 
@@ -125,9 +151,11 @@ func _phase() -> void:
 	music.volume_db = -11 if GameState.phase == GameState.Phase.ACTIVE else -15
 	if GameState.phase == GameState.Phase.ACTIVE:
 		cue("go")
-		motor.play()
 	else:
 		motor.stop()
+		tires.stop()
+		for emitter in world_voices:
+			emitter.stop()
 		second = 0
 		last_boost = false
 		inventory = 0
@@ -142,12 +170,26 @@ func _process(_delta: float) -> void:
 			cue("count")
 
 
-func drive(speed: float, boosting: bool, ammo: int, hp: int) -> void:
-	if not enabled:
+func drive(speed: float, boosting: bool, ammo: int, hp: int, slipping: bool, delta: float) -> void:
+	if not enabled or GameState.phase != GameState.Phase.ACTIVE:
 		return
-	var rpm := clampf(absf(speed)/31,0,1)
-	motor.pitch_scale = lerpf(0.75,1.85,rpm)
-	motor.volume_db = lerpf(-23,-13,rpm) if hp > 0 else -80.0
+	var rpm := clampf(absf(speed)/preload("res://scenes/player.gd").BOOST_SPEED,0,1)
+	var blend := 1.0-exp(-delta*10.0)
+	if hp <= 0:
+		motor.stop()
+		tires.stop()
+	else:
+		if not motor.playing:
+			motor.play()
+		motor.pitch_scale = lerpf(motor.pitch_scale,lerpf(0.75,1.65,rpm),blend)
+		motor.volume_db = lerpf(-24,-15,rpm)
+		if slipping and not tires.playing:
+			tires.volume_db = -45
+			tires.play()
+		if tires.playing:
+			tires.volume_db = lerpf(tires.volume_db,lerpf(-26.0,-19.0,rpm) if slipping else -65.0,blend)
+			if not slipping and tires.volume_db < -55:
+				tires.stop()
 	if boosting and not last_boost:
 		cue("boost")
 	if ammo and inventory != ammo:

@@ -15,6 +15,8 @@ var errors: Array[float] = []
 var frame := 0
 var voted := -1
 var battle := false
+var contact := false
+var closest := INF
 var full := false
 var saw_damage := false
 var saw_ko := false
@@ -32,9 +34,12 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	host = OS.get_cmdline_user_args().has("host")
+	contact = OS.get_cmdline_user_args().has("contact")
 	battle = OS.get_cmdline_user_args().has("battle")
 	full = OS.get_cmdline_user_args().has("full")
 	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("host_port="):
+			Net.host_port = arg.get_slice("=",1).to_int()
 		if arg.begins_with("port="):
 			Net.join_port = arg.get_slice("=",1).to_int()
 		if arg == "four":
@@ -72,6 +77,15 @@ func _physics_process(_delta: float) -> void:
 		return
 	match GameState.phase:
 		Phase.COUNTDOWN:
+			if contact:
+				if main.players.get_child_count() == 2:
+					for slot in 2:
+						var car := main.players.get_node(str(slot)) as CharacterBody3D
+						car.position = Vector3(0,0.01,36-slot*14)
+						car.rotation.y = PI*slot
+				if host:
+					GameState.ticks = mini(GameState.ticks,60)
+				return
 			if battle:
 				if main.players.get_child_count() == count:
 					main.players.get_node("0").position = Vector3(11,0.02,24)
@@ -97,7 +111,7 @@ func _physics_process(_delta: float) -> void:
 				if count == Net.MAX_PLAYERS and probe_ticks < 120:
 					if fifth == null:
 						fifth = ENetMultiplayerPeer.new()
-						assert(fifth.create_client("127.0.0.1",Net.PORT) == OK)
+						assert(fifth.create_client("127.0.0.1",Net.host_port) == OK)
 					if fifth.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
 						fifth.poll()
 					assert(fifth.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED)
@@ -111,6 +125,9 @@ func _physics_process(_delta: float) -> void:
 				voted = 0
 				_click("Ready")
 		Phase.ACTIVE:
+			if contact:
+				_contact()
+				return
 			if battle:
 				_battle()
 				return
@@ -173,6 +190,7 @@ func _physics_process(_delta: float) -> void:
 					get_tree().quit(4)
 					return
 				Input.action_release("ui_up")
+				Input.action_release("ui_down")
 				assert(GameState.results.size() == count)
 				finished = played
 				print("Finished ", finished)
@@ -232,3 +250,28 @@ func _battle() -> void:
 		print("Shielded respawn ",GameState.ticks)
 	if saw_ko:
 		fired = driver.ammo
+
+
+
+func _contact() -> void:
+	if played != GameState.round_id:
+		played = GameState.round_id
+		frame = 0
+		closest = INF
+		moved = false
+		landed = false
+		if host:
+			GameState.ticks = 220
+		Input.action_press("ui_up")
+	frame += 1
+	var a := main.players.get_node("0") as CharacterBody3D
+	var b := main.players.get_node("1") as CharacterBody3D
+	var gap := minf(a.position.z - b.position.z,a.get_node("Model").global_position.z - b.get_node("Model").global_position.z)
+	closest = minf(closest,gap)
+	if frame == 140:
+		print("Contact ",played," minimum ",closest," settled ",gap)
+		moved = closest >= 1.995 and absf(gap-2.01) < 0.12 and a.hp == 100 and b.hp == 100
+		Input.action_release("ui_up")
+		Input.action_press("ui_down")
+	if frame == 195:
+		landed = gap > 5.0

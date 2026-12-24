@@ -4,7 +4,9 @@ signal closed(reason: String)
 
 const PORT: int = 7654
 const MAX_PLAYERS: int = 6
-const PROTOCOL: int = 6
+# Expanded arena, directional pads and aimed fire.
+const PROTOCOL: int = 8
+var host_port: int = PORT
 var join_port: int = PORT
 var peer: ENetMultiplayerPeer
 var deadline: int = 0
@@ -41,7 +43,7 @@ func host_game() -> Error:
 	if peer:
 		return ERR_ALREADY_IN_USE
 	var server := ENetMultiplayerPeer.new()
-	var result := server.create_server(PORT, MAX_PLAYERS - 1)
+	var result := server.create_server(host_port, MAX_PLAYERS - 1)
 	if result == OK:
 		peer = server
 		multiplayer.multiplayer_peer = peer

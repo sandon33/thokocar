@@ -1,5 +1,7 @@
 extends Node3D
 
+const Finish := preload("res://scenes/finish.gd")
+
 const Kart := preload("res://scenes/player.gd")
 const Rocket := preload("res://assets/models/rocket.glb")
 const Yard := preload("res://scenes/switchyard.gd")
@@ -8,9 +10,14 @@ const Cannon := preload("res://assets/models/cannon.glb")
 const Bolt := preload("res://assets/models/blaster_bolt.glb")
 const CrateModel := preload("res://assets/models/charge_crate.glb")
 enum Weapon { ROCKET, BLASTER, MINE, CANNON, TURBO }
-const NAMES := ["ROCKET", "BLASTER", "MINE", "RICOCHET", "TURBO SHIELD"]
+const NAMES := ["ROCKET", "BLASTER", "MINE", "CANNON", "TURBO SHIELD"]
+const CANNON_GRAVITY_STEP := 18.0 / 60.0
 const CHARGES := [1,6,1,2,1]
 var roll := func() -> int: return randi_range(0,99)
+var pointer := Vector2.ZERO
+var drag_token := 0
+var anchor := Vector2.ZERO
+var pull := Vector2.ZERO
 var held_token := 0
 var repeat_at := 0
 var press := 0
@@ -109,6 +116,8 @@ func _phase() -> void:
 	contacts.clear()
 	ram_until.clear()
 	held_token = 0
+	drag_token = 0
+	instruments.path.clear()
 	press = 0
 	dirty = false
 
@@ -131,11 +140,46 @@ func _is_confirming() -> bool:
 	return root != null and bool(root.get("confirming"))
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		drag_token = 0
+		held_token = 0
+
+
+func _pull_at(pointer: Vector2) -> Vector2:
+	var drag := (pointer-anchor) / (get_viewport().get_visible_rect().size.y*0.27)
+	if drag.length() < 0.04:
+		return Vector2.ZERO
+	return Vector2(clampf(-drag.x,-1,1),minf(drag.length(),1))
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.phase != Phase.ACTIVE or _is_confirming():
+		drag_token = 0
 		return
 	var key: bool = event is InputEventKey and event.keycode == KEY_SPACE and not event.echo
 	var mouse: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT
+	if drag_token:
+		if event is InputEventMouseMotion:
+			pointer = event.position
+			pull = _pull_at(pointer)
+		elif mouse and not event.is_pressed():
+			var owner_kart := _kart(multiplayer.get_unique_id())
+			if owner_kart and owner_kart.ammo == drag_token:
+				fire(_pull_at(event.position))
+			drag_token = 0
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+			drag_token = 0
+		return
+	if mouse and event.is_pressed():
+		var shooter := _kart(multiplayer.get_unique_id())
+		if shooter and shooter.hp > 0 and shooter.ammo and shooter.weapon in [Weapon.CANNON,Weapon.ROCKET]:
+			anchor = event.position
+			pointer = anchor
+			pull = Vector2.ZERO
+			drag_token = shooter.ammo
+			held_token = 0
+			return
 	if key or mouse:
 		held_token = 0
 		if event.is_pressed():
@@ -146,36 +190,39 @@ func _unhandled_input(event: InputEvent) -> void:
 				repeat_at = GameState.ticks - 9
 
 
-func fire() -> void:
+func fire(aim: Vector2 = Vector2.ZERO) -> void:
 	var id := multiplayer.get_unique_id()
 	var kart := _kart(id)
 	if not kart or not kart.ammo or kart.hp <= 0:
 		return
 	press += 1
 	if multiplayer.is_server():
-		_request(id, kart.life, kart.ammo, press)
+		_request(id, kart.life, kart.ammo, press, aim)
 	else:
-		request_fire.rpc_id(1, round_id, kart.life, kart.ammo, press)
+		request_fire.rpc_id(1, round_id, kart.life, kart.ammo, press, aim)
 
 
 @rpc("any_peer", "reliable", "call_remote", 3)
-func request_fire(number: int, life: int, token: int, sequence: int) -> void:
+func request_fire(number: int, life: int, token: int, sequence: int, aim: Vector2) -> void:
 	if multiplayer.is_server() and number == round_id:
-		_request(multiplayer.get_remote_sender_id(), life, token, sequence)
+		_request(multiplayer.get_remote_sender_id(), life, token, sequence, aim)
 
 
-func _request(id: int, life: int, token: int, sequence: int = 1) -> void:
+func _request(id: int, life: int, token: int, sequence: int = 1, aim: Vector2 = Vector2.ZERO) -> void:
+	if not aim.is_finite() or absf(aim.x) > 1 or aim.y < 0 or aim.y > 1 or absf(aim.x) > aim.y + 0.001:
+		return
 	var kart := _kart(id)
 	if sequence <= accepted.get(id,0):
 		return
 	accepted[id] = sequence
 	if GameState.phase == Phase.ACTIVE and kart and kart.hp > 0 and kart.life == life and token > 0 and kart.ammo == token and GameState.ticks <= kart.next_fire:
-		requests[id] = token
+		requests[id] = {"token":token,"aim":aim}
 
 
 func _physics_process(_delta: float) -> void:
 	if GameState.phase != Phase.ACTIVE or GameState.round_id != round_id:
 		return
+	_update_aim()
 	if held_token:
 		var local := _kart(multiplayer.get_unique_id())
 		if not local or local.ammo != held_token or _is_confirming() or not (Input.is_key_pressed(KEY_SPACE) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
@@ -200,8 +247,8 @@ func _physics_process(_delta: float) -> void:
 		_collect()
 		for id: int in requests:
 			var kart := _kart(id)
-			if kart and kart.hp > 0 and kart.ammo == requests[id]:
-				_launch(kart)
+			if kart and kart.hp > 0 and kart.ammo == requests[id].token:
+				_launch(kart,requests[id].aim)
 		requests.clear()
 	_advance()
 	if dirty and multiplayer.is_server():
@@ -280,14 +327,18 @@ func _ray(a: Vector3, b: Vector3, mask: int, exclude: Array[RID] = []) -> Dictio
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,mask,exclude))
 
 
-func _launch(kart: Kart) -> void:
-	if kart.charges <= 0 or GameState.ticks > kart.next_fire:
-		return
+func _shot_velocity(kart: Kart, aim: Vector2) -> Vector3:
 	var origin := kart.position + Vector3.UP
 	var forward := -kart.basis.z
 	var velocity := forward * 38
 	match kart.weapon:
+		Weapon.CANNON:
+			var pitch := 18.0 if aim == Vector2.ZERO else lerpf(12,32,aim.y)
+			var power := 26.0 if aim == Vector2.ZERO else lerpf(16,33,aim.y)
+			return forward.rotated(kart.basis.x,deg_to_rad(pitch)).rotated(Vector3.UP,-aim.x*0.72)*power
 		Weapon.ROCKET:
+			if aim != Vector2.ZERO:
+				return forward.rotated(kart.basis.x,aim.y*0.12).rotated(Vector3.UP,-aim.x*0.72)*38
 			var nearest := 95.0
 			for other: Kart in players.get_children():
 				if other == kart or other.hp <= 0:
@@ -298,6 +349,17 @@ func _launch(kart: Kart) -> void:
 					velocity = offset.normalized()*38
 		Weapon.BLASTER:
 			velocity = forward * 65
+	return velocity
+
+
+func _launch(kart: Kart, aim: Vector2 = Vector2.ZERO) -> void:
+	if kart.charges <= 0 or GameState.ticks > kart.next_fire:
+		return
+	var origin := kart.position + Vector3.UP
+	var forward := -kart.basis.z
+	var velocity := _shot_velocity(kart,aim)
+	match kart.weapon:
+		Weapon.BLASTER:
 			kart.next_fire = GameState.ticks - 9
 		Weapon.MINE:
 			var rear := origin - forward * 2.25
@@ -309,7 +371,6 @@ func _launch(kart: Kart) -> void:
 				return
 			velocity = Vector3.ZERO
 		Weapon.CANNON:
-			velocity = forward.rotated(kart.basis.x,deg_to_rad(18))*26
 			kart.next_fire = GameState.ticks - 30
 		Weapon.TURBO:
 			kart.turbo_until = maxi(0,GameState.ticks-240)
@@ -383,6 +444,16 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 		Weapon.BLASTER:
 			var bolt_vis := Bolt.instantiate() as Node3D
 			mesh.add_child(bolt_vis)
+			var streak := MeshInstance3D.new()
+			var core := BoxMesh.new()
+			core.size = Vector3(0.055,0.055,1.25)
+			var cyan := StandardMaterial3D.new()
+			cyan.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			cyan.albedo_color = Color("59faff")
+			core.material = cyan
+			streak.mesh = core
+			streak.position.z = 0.62
+			mesh.add_child(streak)
 			mesh.look_at(origin + velocity)
 		_:
 			var rocket_vis := Rocket.instantiate() as Node3D
@@ -393,16 +464,7 @@ func _spawn(number: int, token: int, id: int, origin: Vector3, velocity: Vector3
 			trail.lifetime = 0.09 if Preferences.reduced else 0.19
 			trail.gravity = Vector3.ZERO
 			trail.position.z = 0.48
-			var spark := SphereMesh.new()
-			spark.radius = 0.14
-			spark.height = 0.28
-			spark.radial_segments = 8
-			spark.rings = 4
-			var flame := StandardMaterial3D.new()
-			flame.vertex_color_use_as_albedo = true
-			flame.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			flame.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			spark.material = flame
+			var spark := Finish.puff(0.75,true)
 			trail.color_ramp = Gradient.new()
 			trail.color_ramp.colors = PackedColorArray([Color("fff38a"),Color("ff672000")])
 			trail.mesh = spark
@@ -420,14 +482,8 @@ func _muzzle_flash(point: Vector3, kind: int) -> void:
 	if effects.size() > (2 if Preferences.low else 6):
 		return
 	var flash := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.34 if kind == Weapon.BLASTER else 0.52
-	sphere.height = sphere.radius * 2.0
-	sphere.radial_segments = 8
-	sphere.rings = 4
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var sphere := Finish.puff(1.3 if kind == Weapon.BLASTER else 2.0,true)
+	var mat := sphere.material as StandardMaterial3D
 	mat.albedo_color = Color("66fffc") if kind == Weapon.BLASTER else Color("ffe88a")
 	sphere.material = mat
 	flash.mesh = sphere
@@ -441,7 +497,7 @@ func _muzzle_flash(point: Vector3, kind: int) -> void:
 	tween.chain().tween_callback(flash.queue_free)
 
 
-func _bounce_sparks(point: Vector3) -> void:
+func _bounce_sparks(point: Vector3, plasma: bool = false) -> void:
 	if effects.size() > (2 if Preferences.low else 6):
 		return
 	var cluster := Node3D.new()
@@ -457,11 +513,14 @@ func _bounce_sparks(point: Vector3) -> void:
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = Color("fff2a6") if i % 2 == 0 else Color("ffae35")
+		if plasma:
+			mat.albedo_color = Color("65faff") if i % 2 else Color("dbffff")
 		box.material = mat
 		spark.mesh = box
 		var ang := i * TAU / count
 		var dir := Vector3(cos(ang), 0.35 + 0.15 * (i % 3), sin(ang)).normalized()
 		cluster.add_child(spark)
+		spark.look_at_from_position(point,point+dir)
 		tween.tween_property(spark, "position", dir * (1.1 if Preferences.reduced else 1.9), 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tween.tween_property(spark, "scale", Vector3.ZERO, 0.22)
 	tween.chain().tween_callback(effects.erase.bind(cluster))
@@ -532,6 +591,53 @@ func _bounce(number: int, token: int, point: Vector3, velocity: Vector3) -> void
 		shots[token].bounces += 1
 
 
+# Return the center of the projectile at the first collision.
+func _trace(point: Vector3, next: Vector3, cannon: bool, exclude: Array[RID]) -> Dictionary:
+	var hit := _ray(point,next,3,exclude)
+	if cannon:
+		var radius := Vector3.UP*0.45
+		var lower := _ray(point-radius,next-radius,3,exclude)
+		if lower:
+			lower.position += radius
+			if not hit or point.distance_squared_to(lower.position) < point.distance_squared_to(hit.position):
+				return lower
+	return hit
+
+
+func _update_aim() -> void:
+	var kart := _kart(multiplayer.get_unique_id())
+	instruments.path.clear()
+	instruments.aiming = false
+	if not kart or kart.hp <= 0 or not kart.ammo or _is_confirming() or kart.weapon not in [Weapon.CANNON,Weapon.ROCKET,Weapon.BLASTER]:
+		drag_token = 0
+		return
+	if drag_token != kart.ammo:
+		drag_token = 0
+	instruments.aiming = drag_token != 0
+	instruments.pull = pull
+	instruments.anchor = anchor
+	instruments.pointer = pointer
+	var velocity := _shot_velocity(kart,pull if drag_token else Vector2.ZERO)
+	var p := kart.position+Vector3.UP
+	var exclude: Array[RID] = [kart.get_rid()]
+	var cannon := kart.weapon == Weapon.CANNON
+	instruments.target_hit = false
+	# Straight shots need one ray. Sample the ball at the simulation's 60 Hz step.
+	for i in (150 if cannon else 1):
+		if cannon:
+			velocity.y -= CANNON_GRAVITY_STEP
+		var next := p + velocity*(1.0/60 if cannon else (1.0 if kart.weapon == Weapon.BLASTER else 2.5))
+		var hit := _trace(p,next,cannon,exclude)
+		if hit:
+			instruments.target_hit = hit.collider is Kart
+			p = hit.position + hit.normal*0.025
+			break
+		p = next
+		if cannon and i%4 == 0:
+			instruments.path.append(p)
+	instruments.path.append(p)
+
+
 func _advance() -> void:
 	var hits := {}
 	if multiplayer.is_server():
@@ -544,7 +650,7 @@ func _advance() -> void:
 			continue
 		var cannon: bool = shot.kind == Weapon.CANNON
 		if cannon:
-			shot.velocity.y -= 18.0/60
+			shot.velocity.y -= CANNON_GRAVITY_STEP
 			# Spin cannonball smoothly along travel for lively ricochet motion.
 			if not Preferences.reduced:
 				shot.mesh.rotate_x(0.18)
@@ -556,18 +662,10 @@ func _advance() -> void:
 			var shooter := _kart(shot.owner)
 			if shooter and not shot.bounces:
 				exclude.append(shooter.get_rid())
-			# Trace the lower edge of the 0.45 m cannonball so it bounces
-			# above the deck and clips the top of a kart on a shallow arc.
-			var radius := Vector3.UP * 0.45 if cannon else Vector3.ZERO
-			var hit := _ray(point-radius,next-radius,3,exclude)
-			if cannon:
-				var center_hit := _ray(point,next,3,exclude)
-				if center_hit and (not hit or point.distance_to(center_hit.position) < point.distance_to(hit.position+radius)):
-					hit = center_hit
-					radius = Vector3.ZERO
+			var hit := _trace(point,next,cannon,exclude)
 			var limit := 300 if cannon else (60 if shot.kind == Weapon.BLASTER else 150)
 			if hit or shot.age >= limit:
-				var impact: Vector3 = hit.position + radius + hit.normal*0.025 if hit else next
+				var impact: Vector3 = hit.position + hit.normal*0.025 if hit else next
 				if shot.kind == Weapon.ROCKET:
 					_blast(impact,shot.owner,hits)
 				elif hit and hit.collider is Kart:
@@ -575,7 +673,7 @@ func _advance() -> void:
 				elif cannon and hit and shot.bounces < 3 and shot.age < limit:
 					_bounce.rpc(round_id,token,impact,shot.velocity.bounce(hit.normal)*0.86)
 					continue
-				_end.rpc(round_id,token,impact,shot.kind == Weapon.ROCKET)
+				_end.rpc(round_id,token,impact,shot.kind == Weapon.ROCKET,not hit.is_empty())
 				continue
 		shot.mesh.position = next
 	for id: int in hits:
@@ -683,17 +781,20 @@ func _blast(point: Vector3, attacker: int, hits: Dictionary, amount: int = 60, r
 
 
 @rpc("authority", "call_local", "reliable")
-func _end(number: int, token: int, point: Vector3, explode: bool) -> void:
+func _end(number: int, token: int, point: Vector3, explode: bool, impact: bool = false) -> void:
 	if number != round_id or not shots.has(token):
 		return
+	var kind: int = shots[token].kind
 	shots[token].mesh.queue_free()
 	shots.erase(token)
 	if explode:
 		GameAudio.cue("boom",-2,point)
-		_burst(point)
+		_burst(point,kind == Weapon.MINE)
+	elif impact:
+		_bounce_sparks(point,kind == Weapon.BLASTER)
 
 
-func _burst(point: Vector3) -> void:
+func _burst(point: Vector3, mine: bool = false) -> void:
 	var burst := Node3D.new()
 	add_child(burst)
 	burst.position = point
@@ -705,30 +806,51 @@ func _burst(point: Vector3) -> void:
 	ring.mesh = torus
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = Color("ffdf76")
+	glow.albedo_color = Color("ff5942") if mine else Color("ffdf76")
 	ring.material_override = glow
 	burst.add_child(ring)
 	var tween := burst.create_tween().set_parallel()
-	tween.tween_property(ring,"scale",Vector3(4,0.1,4),0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var radius := 2.6 if mine else 4.0
+	tween.tween_property(ring,"scale",Vector3(radius,0.1,radius),0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	var max_bursts := 2 if Preferences.low else 4
-	var full_burst := effects.size() <= max_bursts
-	var count := (4 if Preferences.low or Preferences.reduced else 13) if full_burst else 0
+	burst.add_to_group("ImpactBursts")
+	var full_burst := get_tree().get_node_count_in_group("ImpactBursts") <= max_bursts
+	if full_burst and not Preferences.reduced:
+		var embers := CPUParticles3D.new()
+		embers.amount = 12 if Preferences.low else 36
+		embers.lifetime = 0.4
+		embers.one_shot = true
+		embers.explosiveness = 1
+		embers.direction = Vector3.UP
+		embers.spread = 95
+		embers.initial_velocity_min = 5
+		embers.initial_velocity_max = 14
+		embers.gravity = Vector3.DOWN*18
+		embers.mesh = Finish.puff(0.27,true)
+		embers.color_ramp = Gradient.new()
+		embers.color_ramp.colors = PackedColorArray([Color("fff9bc"),Color("ff7d16"),Color("ed340000")])
+		burst.add_child(embers)
+		if not Preferences.low:
+			var light := OmniLight3D.new()
+			light.light_color = Color("ff8c34")
+			light.omni_range = 8
+			light.light_energy = 7
+			burst.add_child(light)
+			tween.tween_property(light,"light_energy",0.0,0.36)
+	var count := (4 if Preferences.low or Preferences.reduced else 13) if full_burst else 1
 	for i in count:
 		var puff := MeshInstance3D.new()
-		var shape := SphereMesh.new()
-		shape.radial_segments = 10
-		shape.rings = 5
+		var shape := Finish.puff(2.35,i%3 != 0)
 		puff.mesh = shape
-		var mat := glow.duplicate() as StandardMaterial3D
+		var mat := shape.material as StandardMaterial3D
 		mat.albedo_color = Color("ffb33b") if i%2 else Color("fff2ad")
-		puff.material_override = mat
 		burst.add_child(puff)
-		var offset := Vector3(cos(i*2.4),0.25+0.25*(i%4),sin(i*2.4))
+		var offset := Vector3(cos(i*2.4),0.12 if mine else 0.25+0.25*(i%4),sin(i*2.4))
 		var reach := 0.8 if Preferences.reduced else 1.4+i%3*0.55
 		tween.tween_property(puff,"position",offset*reach,0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tween.tween_property(puff,"scale",Vector3.ONE*1.8,0.1)
 		tween.tween_property(puff,"scale",Vector3.ZERO,0.29).set_delay(0.1)
-		tween.tween_property(mat,"albedo_color",Color("ba4532"),0.3)
+		tween.tween_property(mat,"albedo_color",Color("ff400000") if i%3 else Color("34273900"),0.29).set_delay(0.10)
 	tween.chain().tween_callback(effects.erase.bind(burst))
 	tween.chain().tween_callback(burst.queue_free)
 
@@ -836,7 +958,8 @@ func _process(delta: float) -> void:
 	if not kart:
 		return
 	var weapon := "%s ×%d" % [NAMES[kart.weapon],kart.charges] if kart.ammo else "FIND A CRATE"
-	GameAudio.drive(kart.speed,kart.boost > 0 or _turbo(kart),kart.ammo,kart.hp)
+	var slipping := kart.is_on_floor() and (kart.charge > 0 or (kart.braking and kart.speed > 8))
+	GameAudio.drive(kart.speed,kart.boost > 0 or _turbo(kart),kart.ammo,kart.hp,slipping,delta)
 	if _turbo(kart):
 		weapon = "RAM   %.1f s" % ((GameState.ticks-kart.turbo_until)/60.0)
 	hit_marker = maxf(0.0, hit_marker - delta)

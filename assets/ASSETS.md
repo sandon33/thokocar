@@ -15,6 +15,17 @@
 | `assets/models/rocket.obj`, `mine.obj`, `cannon.obj`, `ordnance.mtl` | Project models | Weapon projectile meshes. | Project original |
 | `assets/audio/switchyard.ogg` | Project audio | 32-second looping Switchyard background track. | Project original |
 
+## V3 runtime assets
+
+| File | Origin | Use | License |
+| --- | --- | --- | --- |
+| `audio/engine.ogg` | Kenney Starter Kit Racing | Local engine loop | CC0 |
+| `audio/impact.ogg` | Kenney Starter Kit Racing | Local bumper contact | CC0 |
+| `audio/skid.ogg` | Landeplage, included in Kenney Starter Kit Racing | Tire slip and brakes | CC0 |
+| `assets/qwantani_sunset_puresky_2k.hdr` | [Poly Haven](https://polyhaven.com/a/qwantani_sunset_puresky) | Dock Six sky and reflections | CC0 |
+
+The [included racing kit README](../README.md) documents the audio credits. The current game uses the two loops and one impact directly. The racing controller, example vehicles, other sound libraries, optional plugins and demo projects are outside the V3 runtime selection.
+
 ## Pending External Packs (CC0 Shortlist — Manual Download Required)
 
 Kenney's direct ZIP downloads are behind a client-side modal, so none have been auto-scraped or bundled yet. If adopted, download directly from the official pages, inspect `License.txt`, normalize in Blender, and record full SHA-256 hashes here:

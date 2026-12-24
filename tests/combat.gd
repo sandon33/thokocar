@@ -26,10 +26,37 @@ func _ready() -> void:
 	main.players.add_child(b)
 	a.set_physics_process(false)
 	b.set_physics_process(false)
+	await get_tree().physics_frame
+	# Two boosted drivers must stop at the bumpers even while holding throttle.
+	a.position = Vector3(0,0.01,31)
+	b.position = Vector3(0,0.01,23)
+	b.rotation.y = PI
+	a.rotation.y = 0
+	for kart in [a,b]:
+		kart.boost = 72
+		kart.speed = Kart.BOOST_SPEED
+		kart.velocity = -kart.basis.z * Kart.BOOST_SPEED
+	for tick in 30:
+		await get_tree().physics_frame
+		a._step(Vector3(0,1,0))
+		b._step(Vector3(0,1,0))
+		assert(a.position.z - b.position.z >= 1.98, "Karts passed through each other")
+	assert(a.position.distance_to(b.position) < 2.12)
+	assert(absf(a.speed) < 1 and absf(b.speed) < 1)
+	for tick in 45:
+		await get_tree().physics_frame
+		a._step(Vector3(0,-1,0))
+	assert(a.position.distance_to(b.position) > 4.0, "Cannot reverse away from contact")
+	print("PASS boosted head-on contact and reverse escape")
+	for kart in [a,b]:
+		kart.boost = 0
+		kart.speed = 0
+		kart.velocity = Vector3.ZERO
+		kart.rotation.y = 0
 	a.position = Vector3(19,0,24)
 	b.position = Vector3(21,0,24)
 	await get_tree().physics_frame
-	assert(combat.crates.size() == 9)
+	assert(combat.crates.size() == 15)
 	combat._collect()
 	assert(a.ammo != 0 and b.ammo == 0)
 	var token := a.ammo
@@ -46,10 +73,10 @@ func _ready() -> void:
 	combat._request(2,0,token)
 	assert(combat.requests.is_empty())
 
-	# The freight stack at (20, 10) lies between blast and kart.
-	b.position = Vector3(23.2,0,10.0)
+	# The freight stack at (34, 13) lies between blast and kart.
+	b.position = Vector3(37.2,0,13.0)
 	var hits := {}
-	combat._blast(Vector3(16.8,1,10.0),1,hits)
+	combat._blast(Vector3(30.8,1,13.0),1,hits,60,8.0)
 	assert(not hits.has(2))
 	b.shield_until = GameState.ticks - 120
 	combat._blast(b.position + Vector3.UP,1,hits)
@@ -144,7 +171,7 @@ func _weapons(combat: Combat, a: Kart, b: Kart) -> void:
 	assert(bounced and combat.shots.is_empty())
 	print("PASS cannon impact, charge interval, bounce and expiry")
 
-	a.position = Vector3(38.4,0,22)
+	a.position = Vector3(preload("res://scenes/switchyard.gd").HALF_X-1.6,0,22)
 	a.rotation.y = PI/2
 	combat._grant(a,55)
 	combat._launch(a)

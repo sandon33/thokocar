@@ -9,6 +9,37 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	# Verify intermediate orientations as well as the return to the start.
+	var garage = main.garage
+	var reduced := Preferences.reduced
+	Preferences.reduced = false
+	var initial: Basis = garage.vehicle.basis
+	for quarter in range(1,5):
+		garage._process(3.0)
+		assert(garage.vehicle.basis.is_equal_approx(initial.rotated(Vector3.UP,quarter*PI/2)))
+	Preferences.reduced = true
+	garage._process(1.0)
+	assert(garage.vehicle.basis.is_equal_approx(initial))
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = Vector2.ZERO
+	garage._input(click)
+	var motion := InputEventMouseMotion.new()
+	motion.position = garage.stage.get_global_rect().get_center()
+	motion.relative = Vector2(garage.stage.size.x/4,0)
+	garage._input(motion)
+	garage._process(0)
+	assert(garage.vehicle.basis.is_equal_approx(initial))
+	click.position = motion.position
+	garage._input(click)
+	garage._input(motion)
+	garage._process(0)
+	assert(garage.vehicle.basis.is_equal_approx(initial.rotated(Vector3.UP,PI/2)))
+	click.pressed = false
+	garage._input(click)
+	Preferences.reduced = reduced
+	print("PASS garage rotation and reduced motion")
 	var reached := false
 	for i in 18:
 		var node := get_viewport().gui_get_focus_owner()
@@ -36,11 +67,18 @@ func _ready() -> void:
 		GameState.roster[i+1] = {"slot":i,"name":"WWWWWWWWWWWWWWWW","left":false,"paint":i,"ready":true,"kos":10,"deaths":12}
 	GameState.changed.emit()
 	await _check(main,"room")
+	assert(garage.section == "LOBBY")
 	GameState.phase = GameState.Phase.RESULTS
 	GameState.round_id = 1
 	GameState.results = GameState.roster.duplicate(true)
 	GameState.changed.emit()
 	await _check(main,"results")
+	assert(garage.section == "RESULTS")
+	GameState.phase = GameState.Phase.ACTIVE
+	main._refresh()
+	main.confirming = true
+	main._refresh()
+	assert(main.dimmer.visible and not garage.visible)
 	print("PASS keyboard, paint, settings, room and results ", get_viewport().size)
 	await GameAudio.shutdown()
 	get_tree().quit()

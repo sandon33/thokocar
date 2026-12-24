@@ -23,27 +23,46 @@ func _ready() -> void:
 	Input.action_press("ui_up")
 	var height := 0.0
 	var boosted := false
-	for i in 240:
+	for i in 400:
 		await get_tree().physics_frame
 		height = maxf(height,kart.position.y)
 		boosted = boosted or kart.boost > 0
 	print("Deck ",height," boost ",boosted," wall ",kart.position)
-	var passed: bool = kart.wheels.size() == 4 and height > 1.75 and kart.position.z > -36 and kart.position.z < -32
-	# Verify Dock Six outer-lane boost pad triggers boost.
-	kart.position = Vector3(-32, 0.02, 10)
-	kart.rotation.y = 0
-	kart.on_pad = false
-	kart.boost = 0
-	kart._step(Vector3(0, 1, 0))
-	boosted = kart.boost > 0
-	print("Boost pad ", boosted)
-	passed = passed and boosted
+	var yard := main.get_node("Switchyard")
+	var passed: bool = kart.wheels.size() == 4 and height > 1.75 and absf(kart.position.z + yard.HALF_Z - 1.5) < 0.1
 	Input.action_release("ui_up")
-	kart.position = Vector3(-16,0.01,28)
-	kart.rotation.y = 0
-	kart.speed = 16
-	kart.velocity = Vector3(0,0,-16)
 	kart.set_physics_process(false)
+	for pad: Vector3 in yard.PADS:
+		for direction: int in [1,-1]:
+			var travel: Vector3 = yard.pad_direction(pad)*direction
+			kart._reset_life(0, Vector3(pad.x,0.01,-travel.z*42), PI if travel.z > 0 else 0.0)
+			var boosted_on_road := false
+			var climbed := false
+			for tick in 480:
+				await get_tree().physics_frame
+				kart._step(Vector3(0,1,0))
+				climbed = climbed or kart.position.y > 3.5
+				boosted_on_road = boosted_on_road or kart.boost > 0
+				if kart.position.z * travel.z > 41:
+					break
+			assert(climbed and kart.position.z*travel.z > 41 and kart.position.y < 0.1)
+			assert(boosted_on_road == (direction == 1))
+	print("PASS all four boost lanes and ramps both directions")
+	# Measure the full-lock U-turn on flat pavement away from the ramp entries.
+	kart._reset_life(0,Vector3(10,0.01,34),0)
+	kart.speed = kart.TOP_SPEED
+	kart.velocity = Vector3.FORWARD*kart.speed
+	for tick in 90:
+		await get_tree().physics_frame
+		kart._step(Vector3(1,1,0))
+		if kart.basis.z.z < -0.999:
+			break
+	var radius := absf(kart.position.x-10.0)*0.5
+	assert(kart.basis.z.z < -0.999 and radius < 7.5 and radius > 6.5)
+	print("PASS full-lock turn radius ",radius)
+	kart._reset_life(0,Vector3(-16,0.01,28),0)
+	kart.speed = 15.5
+	kart.velocity = Vector3(0,0,-15.5)
 	for i in 47:
 		await get_tree().physics_frame
 		kart._step(Vector3(1,1,1))
@@ -56,8 +75,8 @@ func _ready() -> void:
 		await GameAudio.shutdown()
 		get_tree().quit(1)
 		return
-	# Opening pickup parity: all 6 Dock Six spawns reach their opening crate within 0.5 s.
-	var yard := main.get_node("Switchyard")
+	# Opening pickup parity: all 6 Dock Six spawns reach their opening crate within 0.2 s.
+
 	var times: Array[float] = []
 	for slot in yard.SPAWNS.size():
 		kart.position = yard.SPAWNS[slot] + Vector3.UP * 0.02
@@ -82,8 +101,8 @@ func _ready() -> void:
 		times.append(hit_tick / 60.0)
 	var spread: float = float(times.max()) - float(times.min())
 	print("Opening crate times (s) ", times, " spread ", spread)
-	passed = passed and spread <= 0.5
+	passed = passed and spread <= 0.2
 	if not passed:
-		push_error("Opening pickup parity exceeded 0.5 s")
+		push_error("Opening pickup parity exceeded 0.2 s")
 	await GameAudio.shutdown()
 	get_tree().quit(0 if passed else 1)

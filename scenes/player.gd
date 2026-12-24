@@ -1,6 +1,9 @@
 extends CharacterBody3D
 
+const Finish := preload("res://scenes/finish.gd")
 const Yard := preload("res://scenes/switchyard.gd")
+const TOP_SPEED := 15.5
+const BOOST_SPEED := 22.0
 const STEP := 1.0 / 60
 var driver_id: int
 var hp := 100
@@ -36,6 +39,7 @@ var correction := Vector3.ZERO
 var correction_m := 0.0
 var snap_count := 0
 var shake := 0.0
+var bumper_cooldown := 0.0
 var drift_ready_played := false
 var round_number: int
 var pending_state := PackedVector3Array()
@@ -43,6 +47,7 @@ var pending_ack := 0
 var diagnostics: Label
 var smoke: Array[CPUParticles3D] = []
 var jets: Array[CPUParticles3D] = []
+var jet_light: StandardMaterial3D
 var brake_mat := StandardMaterial3D.new()
 var braking := false
 
@@ -52,6 +57,7 @@ var braking := false
 
 
 func _ready() -> void:
+	jet_light = Finish.trim(model)
 	round_number = GameState.round_id
 	for side in [-1,1]:
 		smoke.append(_plume(Vector3(side*0.82,0.17,1.0),false))
@@ -70,9 +76,8 @@ func _ready() -> void:
 	var bubble := SphereMesh.new()
 	bubble.radius = 1.65
 	bubble.height = 3.3
-	var glass := StandardMaterial3D.new()
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass.albedo_color = Color(0.1,0.9,1.0,0.32)
+	var glass := ShaderMaterial.new()
+	glass.shader = preload("res://scenes/shield.gdshader")
 	bubble.material = glass
 	shield.mesh = bubble
 	shield.position.y = 0.9
@@ -96,7 +101,11 @@ func _ready() -> void:
 	GameState.input_received.connect(_enqueue)
 	GameState.snapshot_received.connect(_snapshot)
 	var material := StandardMaterial3D.new()
-	material.albedo_color = paint
+	material.albedo_color = Finish.lacquer(paint)
+	material.roughness = 0.23
+	material.clearcoat_enabled = true
+	material.clearcoat = 0.68
+	material.clearcoat_roughness = 0.17
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		if part.name in ["FrontL", "FrontR", "RearL", "RearR"]:
 			wheels.append(part)
@@ -109,23 +118,16 @@ func _plume(point: Vector3, jet: bool) -> CPUParticles3D:
 	var plume := CPUParticles3D.new()
 	plume.emitting = false
 	plume.amount = 20 if jet else 12
-	plume.lifetime = 0.17 if jet else 0.5
+	plume.lifetime = 0.17 if jet else 0.68
 	plume.direction = Vector3.BACK
 	plume.spread = 8 if jet else 25
 	plume.gravity = Vector3.ZERO if jet else Vector3.UP*2.5
 	plume.initial_velocity_min = 5.0 if jet else 0.4
 	plume.initial_velocity_max = 8.0 if jet else 1.2
-	var shape := SphereMesh.new()
-	shape.radial_segments = 8
-	shape.rings = 3
-	shape.radius = 0.09 if jet else 0.23
-	shape.height = shape.radius*2
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	shape.material = mat
-	plume.mesh = shape
+	plume.mesh = Finish.puff(0.48 if jet else 1.18,jet)
+	plume.scale_amount_curve = Curve.new()
+	plume.scale_amount_curve.add_point(Vector2(0,1 if jet else 0.34))
+	plume.scale_amount_curve.add_point(Vector2(1,0.06 if jet else 1.45))
 	plume.color_ramp = Gradient.new()
 	plume.color_ramp.colors = PackedColorArray([Color("9cffff") if jet else Color("dbe4ec88"),Color("32dcff00") if jet else Color("e5eaf200")])
 	plume.position = point
@@ -167,12 +169,12 @@ func _physics_process(delta: float) -> void:
 	shield.visible = hp > 0 and shield_until < GameState.ticks and shield_until >= 0
 	if shield.visible:
 		var is_turbo: bool = turbo_until >= 0 and GameState.ticks > turbo_until
-		(shield.mesh.material as StandardMaterial3D).albedo_color = Color(0.1, 0.9, 1.0, 0.32) if is_turbo else Color(1.0, 0.82, 0.32, 0.28)
+		(shield.mesh.material as ShaderMaterial).set_shader_parameter("tint",Color("35e5ff") if is_turbo else Color("ffc951"))
 	if hp <= 0:
 		return
+	bumper_cooldown = maxf(0.0,bumper_cooldown-delta)
 	if multiplayer.is_server():
 		_step(_input_sample() if local else _next_command())
-		_separate()
 		var tick := Engine.get_physics_frames()
 		if tick % 3 == 0:
 			GameState.snapshot.rpc(round_number, driver_id, life, tick, ack, _state())
@@ -222,12 +224,12 @@ func _next_command() -> Vector3:
 	return last_command
 
 
-func _step(command: Vector3) -> void:
+func _step(command: Vector3, replay: bool = false) -> void:
 	steer = command.x
 	braking = command.y < 0.0
 	boost = maxi(0, boost - 1)
 	var grounded := is_on_floor()
-	var drifting := grounded and command.z > 0 and speed > 10 and absf(steer) >= 0.5
+	var drifting := grounded and command.z > 0 and speed > 8 and absf(steer) >= 0.5
 	if drifting:
 		charge = mini(45, charge + 1)
 		if local and charge == 45 and not drift_ready_played:
@@ -241,23 +243,73 @@ func _step(command: Vector3) -> void:
 	var touching := false
 	for center: Vector3 in Yard.PADS:
 		var offset := (position - center).abs()
-		if offset.y < 0.6 and offset.x <= (3 if center.x == 0 else 2) and offset.z <= (3 if center.z == 0 else 2):
+		if offset.y < 0.55 and offset.x <= 2.0 and offset.z <= 3.0:
 			touching = true
-	if touching and not on_pad:
-		boost = 72
+			var arrow := Yard.pad_direction(center)
+			if not on_pad and velocity.dot(arrow) > 1.0 and (-basis.z).dot(arrow) > 0.5 and command.y >= 0:
+				boost = 72
 	on_pad = touching
-	var target := command.y * (22 if command.y > 0 else 10)
-	var rate := 7.0 if command.y == 0 else (28.0 if command.y * speed < 0 else 16.0)
+	var target := command.y * (TOP_SPEED if command.y > 0 else 8.0)
+	var rate := 7.0 if command.y == 0 else (28.0 if command.y * speed < 0 else 13.0)
 	if (boost > 0 or GameState.ticks > turbo_until and turbo_until >= 0) and command.y >= 0:
-		target = 31
+		target = BOOST_SPEED
 		rate = 48
 	speed = move_toward(speed, target, rate*STEP)
-	var yaw := lerpf(135,95,clampf((absf(speed)-8)/14,0,1)) * minf(absf(speed)/8,1)
+	var yaw := lerpf(155,125,clampf((absf(speed)-6)/(TOP_SPEED-6),0,1)) * minf(absf(speed)/5,1)
+	# Allow steering away from a blocked bumper while accelerating.
+	if absf(speed) < 1.0 and command.y != 0:
+		yaw = maxf(yaw, 65.0)
 	rotation.y -= deg_to_rad(yaw)*steer*signf(speed)*STEP*(1.35 if drifting else 1.0)*(1.0 if grounded else 0.24)
 	var flat := Vector3(velocity.x,0,velocity.z)
 	flat = flat.lerp(-basis.z * speed, 0.12 if drifting else 0.55)
+	# Jolt can query the previous tick's pose for a moving peer. Limit
+	# closing travel against the latest pose before the body sweep.
+	var neighbors := get_parent().get_children()
+	var contacts := 0
+	var impact_speed := 0.0
+	for other: CharacterBody3D in neighbors:
+		if other == self or other.collision_layer == 0 or other.is_queued_for_deletion():
+			continue
+		var gap := position - other.position
+		if gap.length_squared() > 9.0 or absf(gap.y) > 1.5:
+			continue
+		contacts += 1
+		gap.y = 0
+		var normal := gap.normalized()
+		var closing := -flat.dot(normal)
+		var limit := maxf(0.0, gap.length() - 2.01) / STEP
+		if closing > limit:
+			impact_speed = maxf(impact_speed,closing)
+			flat += normal * (closing - limit)
+			speed = flat.dot(-basis.z)
+			charge = 0
+	# Sliding along a second bumper may reintroduce motion into the first.
+	# Scale the final travel without redirecting it into another kart.
+	if contacts > 1:
+		var travel := 1.0
+		for other: CharacterBody3D in neighbors:
+			if other == self or other.collision_layer == 0 or other.is_queued_for_deletion():
+				continue
+			var gap := position - other.position
+			if absf(gap.y) > 1.5:
+				continue
+			gap.y = 0
+			var approach := -flat.dot(gap.normalized()) * STEP
+			if approach > 0:
+				travel = minf(travel,maxf(0,gap.length()-2.01)/approach)
+		flat *= travel
+		speed *= travel
 	velocity = flat + Vector3.UP * (minf(0,velocity.y) - 18*STEP if grounded else velocity.y - 18*STEP)
+	var approach_velocity := velocity
 	move_and_slide()
+	if is_on_wall():
+		impact_speed = maxf(impact_speed,-approach_velocity.dot(get_wall_normal()))
+	if local and not replay and impact_speed > 6.0 and bumper_cooldown <= 0:
+		# One short local cue, never repeated by snapshot reconciliation.
+		bumper_cooldown = 0.4
+		var strength := clampf(impact_speed/BOOST_SPEED,0,1)
+		GameAudio.cue("bumper",lerpf(-19,-9,strength))
+		add_shake(0.32*strength)
 	if is_on_wall():
 		speed = velocity.dot(-basis.z)
 		charge = 0
@@ -291,20 +343,11 @@ func _reset_life(generation: int, point: Vector3, yaw: float) -> void:
 	correction = Vector3.ZERO
 	correction_m = 0
 	shake = 0.0
+	bumper_cooldown = 0.0
 	drift_ready_played = false
 	model.transform = Transform3D.IDENTITY
 	chase.rotation.y = yaw
 	chase.global_position = point + Vector3.UP * 1.5
-
-
-func _separate() -> void:
-	for other: CharacterBody3D in get_parent().get_children():
-		if other == self or other.hp <= 0:
-			continue
-		var offset := position - other.position
-		if offset.length_squared() < 4:
-			offset.y = 0
-			move_and_collide(offset.normalized() * (2 - offset.length()) * 0.35)
 
 
 # Keep the pose, velocity and motor timers together for replay.
@@ -350,7 +393,7 @@ func _reconcile() -> void:
 			predicted.erase(key)
 	if sequence - pending_ack <= 120:
 		for key: int in history:
-			_step(history[key])
+			_step(history[key],true)
 			predicted[key] = position
 	else:
 		history.clear()
@@ -386,16 +429,42 @@ func _interpolate() -> void:
 	boost = int(a[3].y)
 
 
+# Remote samples are delayed relative to the predicted local body. Clip
+# interpolation at its bumper without touching the server or sample history.
+func _limit_remote_contact() -> void:
+	for peer: CharacterBody3D in get_parent().get_children():
+		if peer == self or peer.hp <= 0 or peer.local == local:
+			continue
+		var driver: CharacterBody3D = self if local else peer
+		var remote: CharacterBody3D = peer if local else self
+		var gap := remote.position-driver.position
+		if gap.length_squared() >= 16.0 or absf(gap.y) >= 2.0:
+			continue
+		var horizontal := Vector3(gap.x,0,gap.z)
+		var normal := horizontal.normalized() if horizontal.length_squared() > 0.0001 else -driver.basis.z
+		var clearance := horizontal.length()-sqrt(4.0-gap.y*gap.y)
+		if clearance < 0:
+			remote.position -= normal*clearance
+		var offset: Vector3 = driver.correction
+		var excess := offset.dot(normal) - maxf(0,clearance)
+		if excess > 0:
+			driver.correction = offset - normal*excess
+			driver.model.position = driver.basis.inverse()*driver.correction
+
+
 func _visuals(delta: float) -> void:
+	if not multiplayer.is_server() and hp > 0:
+		_limit_remote_contact()
 	var boosting := boost > 0 or (turbo_until >= 0 and GameState.ticks > turbo_until)
+	jet_light.emission_energy_multiplier = 5.0 if boosting else 1.65
 	for plume in jets:
 		plume.emitting = boosting and not Preferences.reduced
 	for plume in smoke:
-		plume.emitting = charge > 0 and not Preferences.low and not Preferences.reduced
+		plume.emitting = (charge > 0 or (braking and absf(speed)>8.0 and is_on_floor())) and not Preferences.low and not Preferences.reduced
 	brake_mat.albedo_color = Color("ff2e3d") if braking else Color("551318")
 	correction = correction.lerp(Vector3.ZERO, 1-exp(-delta*14))
 	model.position = basis.inverse()*correction
-	model.rotation.z = lerp_angle(model.rotation.z, steer*speed*0.004,0.2)
+	model.rotation.z = lerp_angle(model.rotation.z, steer*speed*0.004,1-exp(-delta*13.4))
 	if is_on_floor():
 		model.rotation.x = lerp_angle(model.rotation.x, asin(clampf(get_floor_normal().dot(basis.z),-1,1)),0.25)
 	for wheel in wheels:
@@ -415,4 +484,4 @@ func _visuals(delta: float) -> void:
 		else:
 			camera.h_offset = 0.0
 			camera.v_offset = 0.0
-		camera.fov = lerpf(camera.fov,76 if boosting and not Preferences.reduced else 68,0.12)
+		camera.fov = lerpf(camera.fov,76 if boosting and not Preferences.reduced else 68,1-exp(-delta*7.67))
